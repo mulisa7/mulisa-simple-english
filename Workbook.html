@@ -1,10 +1,10 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>MULISA SIMPLE ENGLISH · Workbook</title>
+<title>Mulisa Compiler</title>
 <style>
 *{box-sizing:border-box}body{background:#0b1817;color:#eff5e9;font:16px/1.5 system-ui;margin:0}main{max-width:1170px;padding:5vw 4vw;margin:auto}h1{font-size:clamp(26px,5vw,56px);line-height:1.02;letter-spacing:-.045em;margin:14px 0}strong,small{color:#bafa46}small{font-weight:700;letter-spacing:.11em}p{color:#c4d6d0}.tools,.files{display:flex;gap:12px;flex-wrap:wrap;align-items:center}select,button,a{font:inherit;padding:10px;border-radius:10px;border:1px solid #658278;color:inherit;background:#1c332e;max-width:100%}button,a{cursor:pointer}button{background:#bafa46;color:#102622;font-weight:700;padding-inline:24px}a{font-size:14px}.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:20px;margin:24px 0}label{display:block;font-weight:600}textarea{display:block;width:100%;resize:vertical;min-height:320px;padding:16px;font:15px/1.55 Consolas,monospace;border:1px solid #45675b;margin-top:10px;border-radius:14px;color:white;background:#102622}*:focus-visible{outline:3px solid #bafa46;outline-offset:2px}
 </style><main><small>OFFLINE WORKBOOK &nbsp; / &nbsp; MULISA MAPHAHA</small>
-<h1>MULISA <strong>SIMPLE ENGLISH</strong></h1>
+<h1>Mulisa Compiler · MULISA <strong>SIMPLE ENGLISH</strong></h1>
 <p>Choose a lesson or write a program. Build it, then save the files. Everything stays on this device.</p>
 <div class="tools"><select id="lesson" aria-label="Lesson"></select><select id="target" aria-label="Output language"></select><button id="build">Build</button></div>
 <div class="panels"><label>My instructions<textarea spellcheck="false" id="src" maxlength="15000"></textarea></label><label>Generated files<textarea spellcheck="false" readonly id="out"></textarea></label></div>
@@ -2724,7 +2724,123 @@ function compile(source,lang='python'){
 }
 
 return {LANGS,compile};})();
-const samples=[{"title":"The first sale","src":"note: open the stall\nsay \"Market day\"\nsay \"One loaf costs R12.\"","target":"javascript"},{"title":"A name for a value","src":"set price to 12\nsay \"Bread costs R{price}.\"\nset price to 10\nsay \"Closing special: R{price}.\"","target":"javascript"},{"title":"One price, four loaves","src":"set price to 12\nset count to 4\nsay price times count","target":"javascript"},{"title":"The missing money","src":"set opening to 30\nset closing to 90\nset sales to closing minus opening\nsay \"Sales: R{sales}\"","target":"javascript"},{"title":"Ask before you calculate","src":"set price to 12\nask for a whole number \"Loaves?\" and save it as loaves\nset total to price times loaves\nsay \"Please pay R{total}.\"","target":"javascript"},{"title":"Make a decision","src":"set loaves to 0\nif loaves is less than 1:\n  say \"Choose at least one loaf.\"\notherwise:\n  set total to loaves times 12\n  say \"Please pay R{total}.\"","target":"javascript"},{"title":"Where the boundary falls","src":"set subtotal to 100\nif subtotal is at least 100:\n  set fee to 0\notherwise:\n  set fee to 15\nsay \"Delivery: R{fee}\"","target":"javascript"},{"title":"Repeat a task","src":"count ticket from 1 to 3:\n  say \"Ticket {ticket}\"\nsay \"Next order, please.\"","target":"javascript"},{"title":"Keep a running total","src":"set total to 0\nrepeat 3 times:\n  add 12 to total\n  say \"So far: R{total}\"\nsay \"Final: R{total}\"","target":"javascript"},{"title":"Stop at the right time","src":"set bags to 10\nwhile bags is at least 2:\n  set bags to bags minus 2\n  say \"Bags left: {bags}\"","target":"javascript"},{"title":"A basket of prices","src":"make a list called prices with 12, 8, 20\nadd 5 to prices\nsay \"First: R{item 1 of prices}\"\nsay \"Items: {the length of prices}\"\nsay \"Total: R{the sum of prices}\"","target":"javascript"},{"title":"Count matching orders","src":"make a list called orders with 3, 5, 8, 2, 5\nset large to 0\nfor each order in orders:\n  if order is at least 5:\n    add 1 to large\nsay \"Large orders: {large}\"","target":"javascript"},{"title":"One item, several facts","src":"make a record called stock with name \"Bread\", price 12, left 9\nsay stock's name\nset stock's left to 7\nsay \"Remaining: {stock's left}\"","target":"javascript"},{"title":"Give a rule a name","src":"define cost with units and price:\n  give back units times price\nset bread to cost of 3 and 12\nset juice to cost of 2 and 8\nsay bread plus juice","target":"javascript"},{"title":"Handle a failed calculation","src":"define share with amount and people:\n  if people is 0, fail with \"Enter a group size.\"\n  give back amount divided by people\ntry:\n  say share of 60 and 0\nif it fails:\n  say \"Problem: {the error message}\"","target":"javascript"},{"title":"A percentage you can check","src":"set original to 200\nset rate to 15\nset part to original times rate\nset saving to part divided by 100\nset payable to original minus saving\nsay payable","target":"javascript"},{"title":"Build a receipt","src":"define cost with units and price:\n  give back units times price\nset bread to cost of 3 and 12\nset juice to cost of 2 and 8\nset basket to bread plus juice\nif basket is less than 100:\n  set fee to 15\notherwise:\n  set fee to 0\nset due to basket plus fee\nsay \"Basket: R{basket}\"\nsay \"Delivery: R{fee}\"\nsay \"Amount due: R{due}\"","target":"javascript"},{"title":"Find a fault by hand","src":"make a list called orders with 10, 20, 30\nset total to 0\nfor each order in orders:\n  set total to order\nsay total","target":"javascript"},{"title":"Choose a chart","src":"draw a bar chart: Jan=12; Feb=18; Mar=15","target":"web"},{"title":"Give the customer a button","src":"show a heading that says \"Bread counter\"\nshow a number box called qty that says \"Loaves\"\nshow a button called check that says \"Check price\"\nshow a text called result\nwhen check is clicked:\n  set total to the number in qty times 12\n  set the text of result to \"Price: R{total}\"","target":"web"},{"title":"Build a collection desk","src":"show a heading that says \"Lunch packs\"\nshow a number box called packs that says \"How many?\"\nshow a button called quote that says \"Get total\"\nshow a text called message\nmake the page dark\nmake buttons green\nwhen quote is clicked:\n  set qty to the number in packs\n  if qty is less than 1:\n    set the text of message to \"Choose a quantity.\"\n  otherwise:\n    set total to qty times 25\n    set the text of message to \"Pay R{total}\"","target":"web"}];
+// Mulisa Compiler • second edition. Lower extended instructions to Python.
+function mulisa(source,target,core){
+ const ops=[],imports=new Set(),schemas=new Map(),classes=new Map(),modules=new Set();
+ const lines=source.split(/\r?\n/).map((line,i)=>{
+  const s=line.trim(), pad=line.slice(0,line.length-line.trimStart().length);
+  const fail=msg=>{throw Error('Line '+(i+1)+': '+msg)};
+  const name=x=>{
+   if(!/^[a-z][a-z0-9]*$/.test(x)||('and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield print input list str int float len sum max min round abs range type id dict set map filter sorted open format next iter object random math time zip all any bool').split(' ').includes(x)) fail('Choose a simple lowercase name instead of '+x);
+   return x;
+  };
+  const value=x=>/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(x)?x:/^"[^"\\]*"$/.test(x)?JSON.stringify(x.slice(1,-1)):name(x);
+  const emit=code=>{
+   if(target!=='python')fail('Choose python for extended instructions.');
+   const mark='MULISAOP'+i+'END';
+   if(source.includes(mark)) fail('Reserved marker.');
+   ops.push([mark,code]);return pad+'say "'+mark+'"';
+  };
+  let m;
+  if(m=/^class (\w+)(?: extends (\w+))? with (.+)$/.exec(s)){
+   const id=name(m[1]),parent=m[2]&&name(m[2]),fields=m[3].split(/, */).map(name);
+   if(pad||schemas.has(id)||classes.has(id)||parent&&!classes.has(parent))fail('Check class name, indentation and parent declaration.');
+   const all=[...(classes.get(parent)||[]),...fields];
+   if(all.includes('self')||new Set(all).size!==all.length)fail('Choose unique field names.');
+   classes.set(id,all);
+   return emit('class '+id+(parent?'('+parent+')':'')+':\n    def __init__(self, '+all.join(', ')+'):\n'+(parent?'        super().__init__('+classes.get(parent).join(', ')+')\n':'')+fields.map(f=>'        self.'+f+' = '+f).join('\n'));
+  }
+  if(m=/^change (\w+) of (\w+) to (.+)$/.exec(s))return emit(name(m[2])+'.'+name(m[1])+' = '+value(m[3]));
+  if(m=/^use module (math|statistics|json)$/.exec(s)){
+   modules.add(m[1]);return emit('import '+m[1]+' as _'+m[1]);
+  }
+  if(m=/^call (\w+) (\w+) with (.+) into (\w+)$/.exec(s)){
+   if(!modules.has(m[1])||!['math sqrt','math ceil','math floor','statistics median','statistics mean','statistics stdev','json loads','json dumps'].includes(m[1]+' '+m[2]))fail('Import a supported module and check the operation.');
+   return emit(name(m[4])+' = _'+m[1]+'.'+m[2]+'('+value(m[3])+')');
+  }
+  if(m=/^open database "([a-z0-9_-]+\.db|:memory:)" as (\w+)$/.exec(s)){
+   imports.add('import sqlite3 as _sql');
+   const db=name(m[2]);return emit(db+' = _sql.connect("'+m[1]+'")\n'+db+'.execute("CREATE TABLE IF NOT EXISTS entries (label TEXT PRIMARY KEY, amount REAL NOT NULL)")');
+  }
+  if(m=/^store (.+?) under (.+?) in (\w+)$/.exec(s)){
+   const db=name(m[3]);return emit(db+'.execute("INSERT OR REPLACE INTO entries VALUES (?, ?)", ('+value(m[2])+', '+value(m[1])+'))\n'+db+'.commit()');
+  }
+  if(m=/^fetch (.+?) from (\w+) into (\w+)$/.exec(s))return emit(name(m[3])+' = '+name(m[2])+'.execute("SELECT amount FROM entries WHERE label = ?", ('+value(m[1])+',)).fetchone()[0]');
+  if(m=/^close database (\w+)$/.exec(s))return emit(name(m[1])+'.close()');
+  if(m=/^exchange (.+) over (tcp|http) into (\w+)$/.exec(s)){
+   const v=value(m[1]),dst=name(m[3]);imports.add('import json as _json');
+   if(m[2]==='tcp'){
+    imports.add('import socket as _socket');
+    return emit('_data = _json.dumps('+v+').encode()\nif len(_data)>4096: raise ValueError("Message too long")\nwith _socket.socket() as _server:\n    _server.bind(("127.0.0.1", 0))\n    _server.listen(1)\n    _server.settimeout(3)\n    with _socket.create_connection(_server.getsockname(), timeout=3) as _client:\n        with _server.accept()[0] as _peer:\n            _peer.settimeout(3)\n            _client.sendall(_data)\n            with _peer.makefile("rb") as _stream:\n                '+dst+' = _json.loads(_stream.read(len(_data)))');
+   }
+   imports.add('from http.server import HTTPServer as _Server, BaseHTTPRequestHandler as _Handler');
+   imports.add('from http.client import HTTPConnection as _Connection');
+   imports.add('from threading import Thread as _Thread');
+   return emit('_data = _json.dumps('+v+').encode()\nclass _API(_Handler):\n    def log_message(self, *args): pass\n    def do_GET(self):\n        if self.path != "/value": return self.send_error(404)\n        self.send_response(200)\n        self.send_header("Content-Type", "application/json")\n        self.end_headers()\n        self.wfile.write(_data)\nwith _Server(("127.0.0.1",0), _API) as _api:\n    _api.timeout = 3\n    _worker = _Thread(target=_api.handle_request, daemon=True)\n    _worker.start()\n    _conn = _Connection(*_api.server_address, timeout=3)\n    try:\n        _conn.request("GET", "/value")\n        '+dst+' = _json.loads(_conn.getresponse().read())\n    finally:\n        _conn.close()\n        _worker.join(3)');
+  }
+  if(m=/^open window (".*") as (\w+)$/.exec(s)){
+   imports.add('import tkinter as _tk');const w=name(m[2]);return emit(w+' = _tk.Tk()\n'+w+'.title('+value(m[1])+')\n'+w+'.geometry("380x220")');
+  }
+  if(m=/^show label (.+) in (\w+)$/.exec(s))return emit('_tk.Label('+name(m[2])+', text='+value(m[1])+', font=("Arial", 16)).pack(pady=24)');
+  if(m=/^run window (\w+)$/.exec(s)){const w=name(m[1]);return emit('_tk.Button('+w+', text="Close", command='+w+'.destroy).pack()\n'+w+'.mainloop()')}
+  if(m=/^robot (\w+) at (-?\d+), (-?\d+)$/.exec(s))return emit(name(m[1])+' = ['+Number(m[2])+', '+Number(m[3])+']');
+  if(m=/^move (\w+) (north|south|east|west) by (.+)$/.exec(s))return emit(name(m[1])+(/[ew]/.test(m[2][0])?'[0]':'[1]')+(['north','east'].includes(m[2])?' += ':' -= ')+value(m[3]));
+  if(m=/^fit line (\w+) using (\w+) and (\w+)$/.exec(s)){
+   imports.add('from statistics import linear_regression as _fit');
+   return emit(name(m[1])+' = _fit('+name(m[2])+', '+name(m[3])+')');
+  }
+  if(m=/^forecast with (\w+) for (.+) into (\w+)$/.exec(s)){
+   const model=name(m[1]);return emit(name(m[3])+' = '+model+'.slope * '+value(m[2])+' + '+model+'.intercept');
+  }
+  if(m=/^structure (\w+) with (.+)$/.exec(s)){
+   const fields=m[2].split(/, */).map(name);
+   if(pad||classes.has(m[1])||schemas.has(m[1])||new Set(fields).size!==fields.length)fail('Use a unique top-level structure and distinct fields.');
+   schemas.set(name(m[1]),fields);imports.add('from collections import namedtuple as _tuple');
+   return emit(m[1]+' = _tuple("'+m[1]+'", "'+fields.join(' ')+'")');
+  }
+  if(m=/^create (\w+) as (\w+) with (.+)$/.exec(s)){
+   const fields=schemas.get(m[2])||classes.get(m[2]),args=m[3].split(/, *(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(value);
+   if(!fields||args.length!==fields.length)fail('Check the structure and its field count.');
+   return emit(name(m[1])+' = '+name(m[2])+'('+args.join(', ')+')');
+  }
+  if(m=/^get (\w+) from (\w+) into (\w+)$/.exec(s))return emit(name(m[3])+' = '+name(m[2])+'.'+name(m[1]));
+  if(m=/^take (first|last) from (\w+) into (\w+)$/.exec(s))return emit(name(m[3])+' = '+name(m[2])+'.pop('+(m[1]==='first'?'0':'')+')');
+  if(m=/^(deduplicate|average|lowercase|split words in|count values in) (\w+) into (\w+)$/.exec(s)){
+   const x=name(m[2]);
+   if(m[1]==='count values in')imports.add('from collections import Counter as _counts');
+   return emit(name(m[3])+' = '+({deduplicate:'list(dict.fromkeys('+x+'))',average:'sum('+x+') / len('+x+')',lowercase:x+'.lower()','split words in':x+'.split()','count values in':'dict(_counts('+x+'))'})[m[1]]);
+  }
+  if(m=/^look up (.+) in (\w+) into (\w+)$/.exec(s))return emit(name(m[3])+' = '+name(m[2])+'.get('+value(m[1])+', 0)');
+  if(m=/^expect (.+?) equals (.+)$/.exec(s))return emit('if '+value(m[1])+' != '+value(m[2])+': raise AssertionError("Expectation failed at MSE line '+(i+1)+'")');
+  if(m=/^save (text|json) (\w+) to "([a-zA-Z0-9_-]+\.(?:txt|json))"$/.exec(s)){
+   const x=name(m[2]);if(m[1]==='json')imports.add('import json as _json');
+   return emit('with open("'+m[3]+'", "x", encoding="utf-8") as _file: _file.write('+(m[1]==='json'?'_json.dumps('+x+')':'str('+x+')')+')');
+  }
+  if(m=/^read (text|json) "([a-zA-Z0-9_-]+\.(?:txt|json))" into (\w+)$/.exec(s)){
+   if(m[1]==='json')imports.add('import json as _json');
+   return emit('with open("'+m[2]+'", encoding="utf-8") as _file: '+name(m[3])+' = '+(m[1]==='json'?'_json.load(_file)':'_file.read()'));
+  }
+  if(m=/^train (\w+) using (\w+) and (\w+)$/.exec(s)){
+   const model=name(m[1]),x=name(m[2]),y=name(m[3]);
+   return emit('if not '+x+' or len('+x+') != len('+y+'): raise ValueError("Use equal nonempty lists")\n'+model+' = list(zip('+x+', '+y+'))');
+  }
+  if(m=/^predict with (\w+) for (.+) into (\w+)$/.exec(s))return emit(name(m[3])+' = min('+name(m[1])+', key=lambda _pair: abs(_pair[0] - '+value(m[2])+'))[1]');
+  if(/^(structure|create|take first|take last|save (text|json)|read (text|json)|train|predict|expect|deduplicate|average|look up|count values|split words|lowercase|get \w+ from)\b/.test(s))fail('Check the instruction, names and file format.');
+  return line;
+ });
+ const files=core(lines.join('\n'),target);
+ if(!ops.length)return files;
+ let code=files[0].code;
+ for(const [key,replacement] of ops){
+  const re=new RegExp('^( *)print\\(["\\x27]'+key+'["\\x27]\\) *$','m');
+  if(!re.test(code))throw Error('Extended instructions require a separate line in a console program.');
+  code=code.replace(re,(_,indent)=>indent+replacement.split('\n').join('\n'+indent));
+ }
+ files[0].code=[...imports,code].join('\n');
+ return files;
+}
+
+const samples=[{"title":"The first sale","src":"note: open the stall\nsay \"Market day\"\nsay \"One loaf costs R12.\"","target":"javascript"},{"title":"A name for a value","src":"set price to 12\nsay \"Bread costs R{price}.\"\nset price to 10\nsay \"Closing special: R{price}.\"","target":"javascript"},{"title":"One price, four loaves","src":"set price to 12\nset count to 4\nsay price times count","target":"javascript"},{"title":"The missing money","src":"set opening to 30\nset closing to 90\nset sales to closing minus opening\nsay \"Sales: R{sales}\"","target":"javascript"},{"title":"Ask before you calculate","src":"set price to 12\nask for a whole number \"Loaves?\" and save it as loaves\nset total to price times loaves\nsay \"Please pay R{total}.\"","target":"javascript"},{"title":"Make a decision","src":"set loaves to 0\nif loaves is less than 1:\n  say \"Choose at least one loaf.\"\notherwise:\n  set total to loaves times 12\n  say \"Please pay R{total}.\"","target":"javascript"},{"title":"Where the boundary falls","src":"set subtotal to 100\nif subtotal is at least 100:\n  set fee to 0\notherwise:\n  set fee to 15\nsay \"Delivery: R{fee}\"","target":"javascript"},{"title":"Repeat a task","src":"count ticket from 1 to 3:\n  say \"Ticket {ticket}\"\nsay \"Next order, please.\"","target":"javascript"},{"title":"Keep a running total","src":"set total to 0\nrepeat 3 times:\n  add 12 to total\n  say \"So far: R{total}\"\nsay \"Final: R{total}\"","target":"javascript"},{"title":"Stop at the right time","src":"set bags to 10\nwhile bags is at least 2:\n  set bags to bags minus 2\n  say \"Bags left: {bags}\"","target":"javascript"},{"title":"A basket of prices","src":"make a list called prices with 12, 8, 20\nadd 5 to prices\nsay \"First: R{item 1 of prices}\"\nsay \"Items: {the length of prices}\"\nsay \"Total: R{the sum of prices}\"","target":"javascript"},{"title":"Count matching orders","src":"make a list called orders with 3, 5, 8, 2, 5\nset large to 0\nfor each order in orders:\n  if order is at least 5:\n    add 1 to large\nsay \"Large orders: {large}\"","target":"javascript"},{"title":"One item, several facts","src":"make a record called stock with name \"Bread\", price 12, left 9\nsay stock's name\nset stock's left to 7\nsay \"Remaining: {stock's left}\"","target":"javascript"},{"title":"Give a rule a name","src":"define cost with units and price:\n  give back units times price\nset bread to cost of 3 and 12\nset juice to cost of 2 and 8\nsay bread plus juice","target":"javascript"},{"title":"Handle a failed calculation","src":"define share with amount and people:\n  if people is 0, fail with \"Enter a group size.\"\n  give back amount divided by people\ntry:\n  say share of 60 and 0\nif it fails:\n  say \"Problem: {the error message}\"","target":"javascript"},{"title":"A percentage you can check","src":"set original to 200\nset rate to 15\nset part to original times rate\nset saving to part divided by 100\nset payable to original minus saving\nsay payable","target":"javascript"},{"title":"Build a receipt","src":"define cost with units and price:\n  give back units times price\nset bread to cost of 3 and 12\nset juice to cost of 2 and 8\nset basket to bread plus juice\nif basket is less than 100:\n  set fee to 15\notherwise:\n  set fee to 0\nset due to basket plus fee\nsay \"Basket: R{basket}\"\nsay \"Delivery: R{fee}\"\nsay \"Amount due: R{due}\"","target":"javascript"},{"title":"Find a fault by hand","src":"make a list called orders with 10, 20, 30\nset total to 0\nfor each order in orders:\n  set total to order\nsay total","target":"javascript"},{"title":"Choose a chart","src":"draw a bar chart: Jan=12; Feb=18; Mar=15","target":"web"},{"title":"Give the customer a button","src":"show a heading that says \"Bread counter\"\nshow a number box called qty that says \"Loaves\"\nshow a button called check that says \"Check price\"\nshow a text called result\nwhen check is clicked:\n  set total to the number in qty times 12\n  set the text of result to \"Price: R{total}\"","target":"web"},{"title":"Build a collection desk","src":"show a heading that says \"Lunch packs\"\nshow a number box called packs that says \"How many?\"\nshow a button called quote that says \"Get total\"\nshow a text called message\nmake the page dark\nmake buttons green\nwhen quote is clicked:\n  set qty to the number in packs\n  if qty is less than 1:\n    set the text of message to \"Choose a quantity.\"\n  otherwise:\n    set total to qty times 25\n    set the text of message to \"Pay R{total}\"","target":"web"},{"title":"Structures and fields","src":"structure sale with product, units, price\ncreate row as sale with \"Bread\", 3, 12\nget units from row into qty\nget price from row into cost\nsay qty times cost","target":"python"},{"title":"Stacks and undo","src":"make a list called prices with 12, 8, 20\ntake last from prices into removed\nsay removed\nsay the sum of prices","target":"python"},{"title":"Queues and fairness","src":"make a list called tickets with 41, 42, 43\nadd 44 to tickets\ntake first from tickets into served\nsay served\nsay item 1 of tickets","target":"python"},{"title":"Sets and duplicates","src":"make a list called visits with 17, 12, 17, 31\ndeduplicate visits into people\nsay people\nsay the length of visits","target":"python"},{"title":"Dictionaries and counts","src":"make a list called codes with 7, 2, 7, 7, 2\ncount values in codes into counts\nlook up 7 in counts into sold\nlook up 9 in counts into missing\nsay sold\nsay missing","target":"python"},{"title":"Search and running time","src":"make a list called tickets with 8, 1, 9, 1\nset hits to 0\nfor each ticket in tickets:\n  if ticket is 1:\n    add 1 to hits\nsay hits","target":"python"},{"title":"Sorting and the median","src":"make a list called orders with 10, 70, 8, 12, 10\naverage orders into mean\nsort orders\nsay mean\nsay item 3 of orders","target":"python"},{"title":"Strings and tokens","src":"set message to \"Bread   bread JUICE\"\nlowercase message into clean\nsplit words in clean into tokens\ncount values in tokens into counts\nlook up \"bread\" in counts into hits\nsay hits","target":"python"},{"title":"Files and persistence","src":"set message to \"Collect 12 loaves\"\nsave text message to \"shift.txt\"\nread text \"shift.txt\" into copy\nsay copy","target":"python"},{"title":"JSON and shared data","src":"make a list called units with 3, 5, 2\nsave json units to \"orders.json\"\nread json \"orders.json\" into restored\nsay restored","target":"python"},{"title":"Automate a closing report","src":"make a list called sizes with 2, 5, 7, 1\nset bags to 0\nfor each size in sizes:\n  if size is at least 5:\n    add 1 to bags\nset report to \"Large bags: {bags}\"\nsave text report to \"closing.txt\"\nsay report","target":"python"},{"title":"Automated tests","src":"define fee with amount:\n  if amount is less than 100:\n    give back 15\n  give back 0\nset below to fee of 99\nset edge to fee of 100\nexpect below equals 15\nexpect edge equals 0\nsay \"Checks passed\"","target":"python"},{"title":"AI and nearest neighbours","src":"make a list called sizes with 1, 4, 9\nmake a list called packs with \"bag\", \"box\", \"crate\"\ntrain model using sizes and packs\npredict with model for 6 into choice\nsay choice","target":"python"},{"title":"Evaluating an AI model","src":"make a list called sizes with 1, 4, 9\nmake a list called packs with \"bag\", \"box\", \"crate\"\ntrain model using sizes and packs\nset correct to 0\npredict with model for 2 into small\nif small is \"bag\":\n  add 1 to correct\npredict with model for 7 into large\nif large is \"box\":\n  add 1 to correct\nsay correct","target":"python"},{"title":"Capstone • packing assistant","src":"make a list called sizes with 1, 4, 9\nmake a list called packs with \"bag\", \"box\", \"crate\"\ntrain model using sizes and packs\nmake a list called jobs with 2, 8, 3, 10\nset crates to 0\nfor each job in jobs:\n  predict with model for job into choice\n  if choice is \"crate\":\n    add 1 to crates\nexpect crates equals 2\nsave json crates to \"crates.json\"\nsay crates","target":"python"},{"title":"Classes and objects","src":"class shelf with units\ncreate front as shelf with 8\ncreate back as shelf with 15\nchange units of front to 6\nget units from front into left\nget units from back into spare\nsay left\nsay spare","target":"python"},{"title":"Inheritance","src":"class shelf with units\nclass chilled extends shelf with degrees\ncreate milk as chilled with 12, 4\nget units from milk into qty\nget degrees from milk into temp\nsay qty\nsay temp","target":"python"},{"title":"Modules and interfaces","src":"use module math\ncall math sqrt with 20 into side\ncall math ceil with side into rails\nsay rails","target":"python"},{"title":"A database that remembers","src":"open database \"stock.db\" as db\nstore 18 under \"bread\" in db\nfetch \"bread\" from db into qty\nclose database db\nsay qty","target":"python"},{"title":"Network messages","src":"set total to 48\nexchange total over tcp into received\nexpect received equals 48\nsay received","target":"python"},{"title":"A local web API","src":"make a record called stock with bread 8, milk 3\nexchange stock over http into reply\nsay reply","target":"python"},{"title":"Desktop windows","src":"set total to 48\nset message to \"Amount due: R{total}\"\nopen window \"Market till\" as till\nshow label message in till\nrun window till\nsay \"Closed\"","target":"python"},{"title":"A robot on a grid","src":"robot cart at 0, 0\nmove cart east by 4\nmove cart north by 3\nmove cart west by 1\nsay cart","target":"python"},{"title":"Linear regression","src":"make a list called batches with 1, 2, 3, 4\nmake a list called minutes with 5, 8, 11, 14\nfit line model using batches and minutes\nforecast with model for 5 into duration\nsay duration","target":"python"},{"title":"Measure prediction error","src":"make a list called batches with 1, 2, 3, 4\nmake a list called times with 5, 8, 11, 14\nfit line model using batches and times\nforecast with model for 5 into first\nforecast with model for 6 into second\nset loss to 19 minus first\nset extra to 21 minus second\nset squared to loss times loss plus extra times extra\nset score to squared divided by 2\nsay score","target":"python"},{"title":"Project • dispatch desk","src":"make a list called jobs with 1, 2, 3\nmake a list called times with 6, 10, 14\nfit line model using jobs and times\nforecast with model for 4 into estimate\nopen database \"dispatch.db\" as db\nstore estimate under \"next\" in db\nfetch \"next\" from db into saved\nclose database db\nexchange saved over http into shown\nexpect shown equals 18\nsay shown","target":"python"}];
 const el=id=>document.getElementById(id),choice=el('lesson'),target=el('target'),src=el('src'),output=el('out'),files=el('files'),note=el('note');
 samples.forEach((s,i)=>choice.add(new Option((i+1)+'. '+s.title,i)));
 for(const l of lib_index.LANGS)target.add(new Option(l.name,l.id));
@@ -2732,7 +2848,7 @@ function clearFiles(){for(const a of files.children)URL.revokeObjectURL(a.href);
 function link(name,code){const a=document.createElement('a');a.download=name;a.textContent='Save '+name;a.href=URL.createObjectURL(new Blob([code],{type:'text/plain'}));files.append(a)}
 function build(){
  clearFiles();link('program.mse',src.value);
- try{const list=lib_index.compile(src.value,target.value);
+ try{const list=mulisa(src.value,target.value,lib_index.compile);
  output.value=list.map(f=>f.name+'\n\n'+f.code).join('\n\n');
  list.forEach(f=>link(f.name,f.code));note.textContent='Built '+list.length+' file'+(list.length===1?'':'s')+'.';
  }catch(error){note.textContent=error.message}

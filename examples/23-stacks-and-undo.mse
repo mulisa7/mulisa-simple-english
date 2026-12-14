@@ -1,0 +1,4 @@
+make a list called prices with 12, 8, 20
+take last from prices into removed
+say removed
+say the sum of prices

@@ -1,0 +1,4 @@
+set message to "Collect 12 loaves"
+save text message to "shift.txt"
+read text "shift.txt" into copy
+say copy

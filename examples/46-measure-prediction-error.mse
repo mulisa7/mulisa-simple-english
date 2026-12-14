@@ -1,0 +1,10 @@
+make a list called batches with 1, 2, 3, 4
+make a list called times with 5, 8, 11, 14
+fit line model using batches and times
+forecast with model for 5 into first
+forecast with model for 6 into second
+set loss to 19 minus first
+set extra to 21 minus second
+set squared to loss times loss plus extra times extra
+set score to squared divided by 2
+say score

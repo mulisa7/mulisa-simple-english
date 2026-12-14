@@ -1,0 +1,4 @@
+set total to 48
+exchange total over tcp into received
+expect received equals 48
+say received

@@ -1,0 +1,5 @@
+make a list called tickets with 41, 42, 43
+add 44 to tickets
+take first from tickets into served
+say served
+say item 1 of tickets

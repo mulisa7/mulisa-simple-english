@@ -1,0 +1,12 @@
+make a list called sizes with 1, 4, 9
+make a list called packs with "bag", "box", "crate"
+train model using sizes and packs
+make a list called jobs with 2, 8, 3, 10
+set crates to 0
+for each job in jobs:
+  predict with model for job into choice
+  if choice is "crate":
+    add 1 to crates
+expect crates equals 2
+save json crates to "crates.json"
+say crates

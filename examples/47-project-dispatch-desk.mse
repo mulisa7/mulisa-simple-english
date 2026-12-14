@@ -1,0 +1,11 @@
+make a list called jobs with 1, 2, 3
+make a list called times with 6, 10, 14
+fit line model using jobs and times
+forecast with model for 4 into estimate
+open database "dispatch.db" as db
+store estimate under "next" in db
+fetch "next" from db into saved
+close database db
+exchange saved over http into shown
+expect shown equals 18
+say shown

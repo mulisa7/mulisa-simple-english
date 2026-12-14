@@ -1,0 +1,6 @@
+set message to "Bread   bread JUICE"
+lowercase message into clean
+split words in clean into tokens
+count values in tokens into counts
+look up "bread" in counts into hits
+say hits

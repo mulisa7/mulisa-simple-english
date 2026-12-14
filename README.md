@@ -1,10 +1,16 @@
 # MULISA SIMPLE ENGLISH
 
-**Created and written by Mulisa Maphaha · First edition, 2026**
+**Created and written by Mulisa Maphaha · Third edition, 2026**
 
-[Read the book](BOOK.md) · [Download the PDF](https://github.com/mulisa7/mulisa-simple-english/releases/latest/download/MULISA-SIMPLE-ENGLISH.pdf) · [Download the offline workbook](https://github.com/mulisa7/mulisa-simple-english/releases/latest/download/Workbook.html)
+[Read the book](BOOK.md) · [PDF](MULISA-SIMPLE-ENGLISH.pdf) · [Mulisa Compiler](COMPILER.md)
 
-<img src="cover.png" width="335" alt="MULISA SIMPLE ENGLISH by Mulisa Maphaha. First edition cover.">
+**[Download Mulisa Studio and Compiler 3](https://github.com/mulisa7/mulisa-simple-english/releases/download/v3.0.0/Mulisa-Compiler-3.zip)** · [Release](https://github.com/mulisa7/mulisa-simple-english/releases/tag/v3.0.0)
+
+Extract the ZIP. Install Node.js 20+ and Python 3.10+ with Tk. Open **Start Mulisa Studio.cmd** on Windows or run **python3 studio.py**. Click Run to see 48. Only run programs you trust. For offline compilation without installation, open Workbook.html.
+
+Chapters 37–47 add classes, inheritance, modules, SQLite, local APIs and networking, desktop windows, a simulated robot, linear regression and a dispatch project. Chapters 22–36 add data structures, algorithms, files, automation, tests and machine learning. Choose Python for the extended lessons.
+
+<img src="cover.png" width="335" alt="MULISA SIMPLE ENGLISH by Mulisa Maphaha. Third edition cover.">
 
 How much should a customer pay for four loaves at R12 each? Write a program that says exactly what to do.
 
@@ -18,7 +24,7 @@ The answer is **48**. Change the count to 5. Before building the program, what a
 
 ## Start with the workbook
 
-1. Download [Workbook.html](https://github.com/mulisa7/mulisa-simple-english/releases/latest/download/Workbook.html) and open the saved file in a modern web browser. It works offline.
+1. Download [Workbook.html](Workbook.html) and open the saved file in a modern web browser. It works offline.
 2. Choose a lesson. Change the instructions and select a target language.
 3. Click **Build**. You can save your own instructions as a .mse file and save the generated files separately.
 4. To make a page, choose lesson 20 or 21 and the web target. Save index.html, style.css and script.js in one folder. Open index.html. For a console program, use the appropriate runtime in the [language guide](PORTS.md).
@@ -41,12 +47,12 @@ With Node.js 20 or later, run the following commands from the project directory.
 
 ~~~sh
 node test.mjs
-node mse.mjs examples/03-one-price-four-loaves.mse python my-first-program
+node mulisa.mjs examples/03-one-price-four-loaves.mse python my-first-program
 python my-first-program/main.py
-node mse.mjs examples/21-build-a-collection-desk.mse web my-lunch-desk
+node mulisa.mjs examples/21-build-a-collection-desk.mse web my-lunch-desk
 ~~~
 
-Use a new folder name for each build. Omit the last argument to print a single output file to the terminal. Run `node mse.mjs --help` for target names. [All 21 lesson files](examples/) use plain text and the .mse extension.
+Use a new folder name for each build. Omit the last argument to print a single output file to the terminal. Run `node mulisa.mjs --help` for target names. [All 47 lesson files](examples/) use plain text and the .mse extension.
 
 ## Language rules
 

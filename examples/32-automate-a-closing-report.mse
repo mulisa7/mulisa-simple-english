@@ -1,0 +1,8 @@
+make a list called sizes with 2, 5, 7, 1
+set bags to 0
+for each size in sizes:
+  if size is at least 5:
+    add 1 to bags
+set report to "Large bags: {bags}"
+save text report to "closing.txt"
+say report

@@ -1,0 +1,5 @@
+make a list called sizes with 1, 4, 9
+make a list called packs with "bag", "box", "crate"
+train model using sizes and packs
+predict with model for 6 into choice
+say choice

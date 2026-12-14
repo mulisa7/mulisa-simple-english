@@ -1,0 +1,8 @@
+class shelf with units
+create front as shelf with 8
+create back as shelf with 15
+change units of front to 6
+get units from front into left
+get units from back into spare
+say left
+say spare

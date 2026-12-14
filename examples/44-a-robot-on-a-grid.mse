@@ -1,0 +1,5 @@
+robot cart at 0, 0
+move cart east by 4
+move cart north by 3
+move cart west by 1
+say cart

@@ -1,0 +1,9 @@
+define fee with amount:
+  if amount is less than 100:
+    give back 15
+  give back 0
+set below to fee of 99
+set edge to fee of 100
+expect below equals 15
+expect edge equals 0
+say "Checks passed"

@@ -1,0 +1,4 @@
+use module math
+call math sqrt with 20 into side
+call math ceil with side into rails
+say rails

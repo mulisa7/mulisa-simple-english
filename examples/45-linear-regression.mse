@@ -1,0 +1,5 @@
+make a list called batches with 1, 2, 3, 4
+make a list called minutes with 5, 8, 11, 14
+fit line model using batches and minutes
+forecast with model for 5 into duration
+say duration

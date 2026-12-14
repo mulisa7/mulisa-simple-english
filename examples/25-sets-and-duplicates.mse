@@ -1,0 +1,4 @@
+make a list called visits with 17, 12, 17, 31
+deduplicate visits into people
+say people
+say the length of visits

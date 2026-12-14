@@ -1,0 +1,6 @@
+make a list called tickets with 8, 1, 9, 1
+set hits to 0
+for each ticket in tickets:
+  if ticket is 1:
+    add 1 to hits
+say hits

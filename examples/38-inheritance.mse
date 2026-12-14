@@ -1,0 +1,7 @@
+class shelf with units
+class chilled extends shelf with degrees
+create milk as chilled with 12, 4
+get units from milk into qty
+get degrees from milk into temp
+say qty
+say temp

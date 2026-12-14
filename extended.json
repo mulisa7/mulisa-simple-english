@@ -1,0 +1,106 @@
+[
+  {
+    "file": "examples/22-structures-and-fields.mse",
+    "answer": "36"
+  },
+  {
+    "file": "examples/23-stacks-and-undo.mse",
+    "answer": "20\n20"
+  },
+  {
+    "file": "examples/24-queues-and-fairness.mse",
+    "answer": "41\n42"
+  },
+  {
+    "file": "examples/25-sets-and-duplicates.mse",
+    "answer": "[17, 12, 31]\n4"
+  },
+  {
+    "file": "examples/26-dictionaries-and-counts.mse",
+    "answer": "3\n0"
+  },
+  {
+    "file": "examples/27-search-and-running-time.mse",
+    "answer": "2"
+  },
+  {
+    "file": "examples/28-sorting-and-the-median.mse",
+    "answer": "22.0\n10"
+  },
+  {
+    "file": "examples/29-strings-and-tokens.mse",
+    "answer": "2"
+  },
+  {
+    "file": "examples/30-files-and-persistence.mse",
+    "answer": "Collect 12 loaves"
+  },
+  {
+    "file": "examples/31-json-and-shared-data.mse",
+    "answer": "[3, 5, 2]"
+  },
+  {
+    "file": "examples/32-automate-a-closing-report.mse",
+    "answer": "Large bags: 2"
+  },
+  {
+    "file": "examples/33-automated-tests.mse",
+    "answer": "Checks passed"
+  },
+  {
+    "file": "examples/34-ai-and-nearest-neighbours.mse",
+    "answer": "box"
+  },
+  {
+    "file": "examples/35-evaluating-an-ai-model.mse",
+    "answer": "1"
+  },
+  {
+    "file": "examples/36-capstone-packing-assistant.mse",
+    "answer": "2"
+  },
+  {
+    "file": "examples/37-classes-and-objects.mse",
+    "answer": "6\n15"
+  },
+  {
+    "file": "examples/38-inheritance.mse",
+    "answer": "12\n4"
+  },
+  {
+    "file": "examples/39-modules-and-interfaces.mse",
+    "answer": "5"
+  },
+  {
+    "file": "examples/40-a-database-that-remembers.mse",
+    "answer": "18.0"
+  },
+  {
+    "file": "examples/41-network-messages.mse",
+    "answer": "48"
+  },
+  {
+    "file": "examples/42-a-local-web-api.mse",
+    "answer": "{'bread': 8, 'milk': 3}"
+  },
+  {
+    "file": "examples/43-desktop-windows.mse",
+    "answer": "Closed"
+  },
+  {
+    "file": "examples/44-a-robot-on-a-grid.mse",
+    "answer": "[3, 3]"
+  },
+  {
+    "file": "examples/45-linear-regression.mse",
+    "answer": "17.0"
+  },
+  {
+    "file": "examples/46-measure-prediction-error.mse",
+    "answer": "2.5"
+  },
+  {
+    "file": "examples/47-project-dispatch-desk.mse",
+    "answer": "18.0"
+  }
+]

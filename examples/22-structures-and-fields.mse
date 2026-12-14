@@ -1,0 +1,5 @@
+structure sale with product, units, price
+create row as sale with "Bread", 3, 12
+get units from row into qty
+get price from row into cost
+say qty times cost

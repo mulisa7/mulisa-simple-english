@@ -1,0 +1,6 @@
+set total to 48
+set message to "Amount due: R{total}"
+open window "Market till" as till
+show label message in till
+run window till
+say "Closed"

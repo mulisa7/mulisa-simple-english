@@ -1,0 +1,5 @@
+open database "stock.db" as db
+store 18 under "bread" in db
+fetch "bread" from db into qty
+close database db
+say qty

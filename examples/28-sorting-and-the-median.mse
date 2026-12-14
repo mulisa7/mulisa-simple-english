@@ -1,0 +1,5 @@
+make a list called orders with 10, 70, 8, 12, 10
+average orders into mean
+sort orders
+say mean
+say item 3 of orders

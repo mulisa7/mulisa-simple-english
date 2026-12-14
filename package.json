@@ -1,6 +1,6 @@
 {
   "name": "mulisa-simple-english",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "private": true,
   "author": "Mulisa Maphaha",
   "type": "module",
@@ -9,5 +9,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "bin": {
+    "mulisa": "./mulisa.mjs"
   }
 }

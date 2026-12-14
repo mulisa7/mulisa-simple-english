@@ -1,0 +1,6 @@
+make a list called codes with 7, 2, 7, 7, 2
+count values in codes into counts
+look up 7 in counts into sold
+look up 9 in counts into missing
+say sold
+say missing

@@ -1,0 +1,11 @@
+make a list called sizes with 1, 4, 9
+make a list called packs with "bag", "box", "crate"
+train model using sizes and packs
+set correct to 0
+predict with model for 2 into small
+if small is "bag":
+  add 1 to correct
+predict with model for 7 into large
+if large is "box":
+  add 1 to correct
+say correct
