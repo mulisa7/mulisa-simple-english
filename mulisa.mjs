@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import {simple} from './language/simple.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {compile,LANGS} from './language/index.js';
 const args=process.argv.slice(2);
+const explain=args[0]==='--explain';if(explain)args.shift();
 const check=args[0]==='--check';
 if(check)args.shift();
 const [source,target='python',folder]=args;
@@ -12,6 +14,7 @@ else if(!source||source==='--help'){
  process.exitCode=source?0:1;
 }else try{
  if(args.length>3||!source.endsWith('.mse'))throw Error('Supply one .mse source, target and optional new folder.');
+ if(explain){console.log(simple(fs.readFileSync(source,'utf8').replace(/^note: Simple English\r?\n/i,'')).steps);process.exit(0)}
  const files=compile(fs.readFileSync(source,'utf8'),target);
  if(check)console.log('Compiled '+source+' for '+target+' in memory. Runtime behaviour has not been tested.');
  else if(!folder&&files.length===1)process.stdout.write(files[0].code+'\n');

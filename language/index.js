@@ -1,3 +1,4 @@
+import {simple} from './simple.js';
 import {mulisa} from './extended.js';
 import {chartProgram} from './chart.js';
 import { parse } from './parse.js';
@@ -29,7 +30,7 @@ const unknownLines = list => {
   return out;
 };
 
-export function compile(source,lang='python'){return mulisa(source,lang,compileCore)}
+export function compile(source,lang='python'){if(/^note: Simple English\r?\n/i.test(source))source=simple(source.slice(source.indexOf('\n')+1)).code;return mulisa(source,lang,compileCore)}
 function compileCore(source,lang){
   if(!LANGS.some(l=>l.id===lang))throw Error('Unknown output target: '+lang);
   if(!source.trim())throw Error('Write at least one instruction.');

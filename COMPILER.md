@@ -20,7 +20,7 @@ Use the Python target for chapters 37–47. See the [book](BOOK.md) for complete
 
 ## Running Mulisa Studio
 
-Studio needs Node.js 20+ on PATH and Python 3.10+ with Tk. Open **Start Mulisa Studio.cmd** on Windows or run **python3 studio.py**. Studio loads the third lesson. Click Run to see 48. Replace 4 with 5 and run again to see 60. Use the dropdown to change lessons. Type answers in Input before running a program that asks questions. Choose Save as to save a .mse source.
+The downloadable Windows edition bundles both runtimes. Studio from source needs Node.js 20+ on PATH and Python 3.10+ with Tk. Open **Start Mulisa Studio.cmd** on Windows or run **python3 studio.py**. Studio opens Simple mode with Shop total. Select All 47 lessons for the third edition course. Click Run to see 48. Replace 4 with 5 and run again to see 60. Use the dropdown to change lessons. Type answers in Input before running a program that asks questions. Choose Save as to save a .mse source.
 
 Studio compiles Python programs and opens the included web projects in the browser. Use Workbook.html for other output targets. Studio runs code with your permissions. Only run programs you trust. The working folder is Documents/Mulisa Projects under your home directory. Studio interrupts Python after about 60 seconds and limits output. Use Stop for a long loop. A web page runs separately until you close the tab.
 

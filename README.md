@@ -1,67 +1,63 @@
-# MULISA SIMPLE ENGLISH
+# Mulisa Studio 3.1 · Simple English
 
-**Created and written by Mulisa Maphaha · Third edition, 2026**
+**Created by Mulisa Maphaha** · Windows 10 and 11, 64-bit
 
-[Read the book](BOOK.md) · [PDF](MULISA-SIMPLE-ENGLISH.pdf) · [Mulisa Compiler](COMPILER.md)
+Write a sentence, read what it does and run it. Studio includes the Mulisa compiler, eight beginner programs, all 47 course lessons and the third edition of *MULISA SIMPLE ENGLISH*. It works offline. Python and Node.js are included in the Windows build.
 
-**[Download Mulisa Studio and Compiler 3](https://github.com/mulisa7/mulisa-simple-english/releases/download/v3.0.0/Mulisa-Compiler-3.zip)** · [Release](https://github.com/mulisa7/mulisa-simple-english/releases/tag/v3.0.0)
+**[Download the Windows installer](https://github.com/mulisa7/mulisa-simple-english/releases/download/v3.1.0/Mulisa-Studio-3.1-Setup-x64.exe)** · [Portable ZIP](https://github.com/mulisa7/mulisa-simple-english/releases/download/v3.1.0/Mulisa-Studio-3.1-Portable-x64.zip) · [SHA-256 checksums](https://github.com/mulisa7/mulisa-simple-english/releases/download/v3.1.0/Mulisa-Studio-3.1-SHA256.txt)
 
-Extract the ZIP. Install Node.js 20+ and Python 3.10+ with Tk. Open **Start Mulisa Studio.cmd** on Windows or run **python3 studio.py**. Click Run to see 48. Only run programs you trust. For offline compilation without installation, open Workbook.html.
+![Mulisa Studio running the Shop total example and displaying 48](docs/simple.png)
 
-Chapters 37–47 add classes, inheritance, modules, SQLite, local APIs and networking, desktop windows, a simulated robot, linear regression and a dispatch project. Chapters 22–36 add data structures, algorithms, files, automation, tests and machine learning. Choose Python for the extended lessons.
+## Install on Windows
 
-<img src="cover.png" width="335" alt="MULISA SIMPLE ENGLISH by Mulisa Maphaha. Third edition cover.">
+1. Download **Mulisa-Studio-3.1-Setup-x64.exe** from the link above. Choose the installer under Assets if you are on the [release page](https://github.com/mulisa7/mulisa-simple-english/releases/tag/v3.1.0). GitHub's source archives do not include the runtimes.
+2. The installer is unsigned. Windows may show a publisher warning. Check the download against the [published checksums](https://github.com/mulisa7/mulisa-simple-english/releases/download/v3.1.0/Mulisa-Studio-3.1-SHA256.txt) before running it. In PowerShell, open the download folder and run `Get-FileHash .\Mulisa-Studio-3.1-Setup-x64.exe -Algorithm SHA256`. If the values differ, discard the download.
+3. Open the installer, choose whether to create a desktop shortcut and select **Install**. Choose **Open Studio** or find **Mulisa Studio** in the Start menu.
+4. To upgrade an earlier installed build, save your projects outside the application folder, close Studio and uninstall the old copy under **Settings → Apps** first. Studio uses the Windows .NET Framework 4.8 runtime.
 
-How much should a customer pay for four loaves at R12 each? Write a program that says exactly what to do.
+**Portable option.** Download the portable ZIP, right-click it and select **Extract All**. Open the extracted Mulisa Studio folder and double-click **Mulisa Studio.exe**. Keep the runtime and compiler folders beside it. Choose a short extraction path if Windows reports long filenames.
+
+## Try your first program
+
+Studio opens **Simple → Shop total**. Imagine buying four loaves for R12 each.
 
 ~~~text
-set price to 12
-set count to 4
-say price times count
+Let price be 12.
+Let count be 4.
+Show price times count.
 ~~~
 
-The answer is **48**. Change the count to 5. Before building the program, what answer do you expect?
+Select **Explain** to read the steps. Press **Run** or **Ctrl + Enter** to see **48**. Change 4 to 5 and try again. The answer should be **60**.
 
-## Start with the workbook
+![Explain shows what the price, count and multiplication lines mean](docs/explain.png)
 
-1. Download [Workbook.html](Workbook.html) and open the saved file in a modern web browser. It works offline.
-2. Choose a lesson. Change the instructions and select a target language.
-3. Click **Build**. You can save your own instructions as a .mse file and save the generated files separately.
-4. To make a page, choose lesson 20 or 21 and the web target. Save index.html, style.css and script.js in one folder. Open index.html. For a console program, use the appropriate runtime in the [language guide](PORTS.md).
+### Sentences you can change
 
-The workbook builds files locally. It does not execute the code you type. Read generated code before running it.
+Use one sentence per line. Simple mode recognises these patterns. It does not need an AI account. Each row below is a separate example, with steps separated by line breaks.
 
-## Build three projects
+| What you want | What to write |
+| --- | --- |
+| Display a message | Show message Hello, world! |
+| Do a calculation | Show 24 divided by 6. |
+| Keep a score | Let score be 10.<br>Add 5 to score.<br>Show score. |
+| Repeat a message | Show Hello! 3 times. |
+| Make a decision | Let marks be 65.<br>If marks is at least 50, show Pass. |
+| Read a whole number | Ask for apples.<br>Show apples times 2. |
 
-| Project | What to try | Source | Ready-to-open folder |
-| --- | --- | --- | --- |
-| Sales chart | Change one month and compare the bars | [19](examples/19-choose-a-chart.mse) | [Chart](projects/19-choose-a-chart/) |
-| Bread counter | Enter 3, click Check price and look for R36 | [20](examples/20-give-the-customer-a-button.mse) | [Counter](projects/20-give-the-customer-a-button/) |
-| Lunch collection desk | Try zero, then four packs | [21](examples/21-build-a-collection-desk.mse) | [Lunch desk](projects/21-build-a-collection-desk/) |
+For **Ask for apples**, enter a number in **Input** before pressing **Run**. Give each answer its own line. Use **Save as** to keep your work in a `.mse` file. Studio adds a first line, `note: Simple English`, so **Open** can recognise the mode. Leave that line in place when editing the file outside Studio.
 
-Download the repository ZIP and extract it before opening any project. Each folder contains a complete static page. These lessons do not collect payments or store orders.
+## Continue learning
 
-## Use the command line
+- Select **All 47 lessons** for the full language, from variables to databases and machine learning. **Book** opens the included PDF. Skip the runtime installation steps in the book when using the packaged Windows app.
+- **Compile** shows the generated Python or the paths to the web files. **Run** executes programs locally. Run only code you trust. **Stop** interrupts the current process. Web pages run separately in your browser.
+- **Projects** opens the working folder, `Documents/Mulisa Projects` under your home directory. File exercises can refuse to overwrite existing reports. Use a fresh filename.
+- [Read the third edition](BOOK.md) · [PDF](MULISA-SIMPLE-ENGLISH.pdf) · [Compiler guide](COMPILER.md) · [Other language targets](PORTS.md)
+- The [browser workbook](https://github.com/mulisa7/mulisa-simple-english/releases/download/v3.0.0/Workbook.html) builds the 47 original examples. The eight Simple starters and Explain are in Studio 3.1.
 
-With Node.js 20 or later, run the following commands from the project directory. No package installation is needed.
+## For developers running from source
 
-~~~sh
-node test.mjs
-node mulisa.mjs examples/03-one-price-four-loaves.mse python my-first-program
-python my-first-program/main.py
-node mulisa.mjs examples/21-build-a-collection-desk.mse web my-lunch-desk
-~~~
+The repository source requires Node.js 20+ and Python 3.10+ with Tk. Windows downloads above are self-contained. Run `python studio.py` from the repository directory. To compile a saved Simple file, run `node mulisa.mjs program.mse python`. To explain it, run `node mulisa.mjs --explain program.mse`.
 
-Use a new folder name for each build. Omit the last argument to print a single output file to the terminal. Run `node mulisa.mjs --help` for target names. [All 47 lesson files](examples/) use plain text and the .mse extension.
+[Browse the 47 course programs](examples/) · [Eight starter programs](starters.json) · [Use and attribution](USE.md)
 
-## Language rules
-
-- Write one instruction per line. Indent a block by two spaces under its opening line.
-- Enclose text in straight double quotes. Use braces inside text to insert values.
-- Lists start at item 1. Count loops include the last number.
-- A name should have a value before you read it. Check examples with zero and boundary values.
-- Chapter 18 contains a deliberate logic error. The printed result matches the faulty program. Repair it as an exercise.
-
-## Authorship and use
-
-© 2026 Mulisa Maphaha. You may use the included tools to build your own projects and adapt the sample programs for them. The manuscript, cover and portrait are reserved to the author. [Use and attribution](USE.md).
+© 2026 Mulisa Maphaha. You may use the tools to build your own projects and adapt the included examples. The book, cover and portrait remain reserved to the author.

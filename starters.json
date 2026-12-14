@@ -1,0 +1,50 @@
+[
+  [
+    "Shop total",
+    "Let price be 12.\nLet count be 4.\nShow price times count.",
+    "48",
+    "Change 4 to 5. How much will five loaves cost?"
+  ],
+  [
+    "Say hello",
+    "Show message Hello, world!",
+    "Hello, world!",
+    "Replace Hello, world! with your name."
+  ],
+  [
+    "Add two numbers",
+    "Show 8 plus 7.",
+    "15",
+    "Try minus, times or divided by instead of plus."
+  ],
+  [
+    "Keep score",
+    "Let score be 10.\nAdd 5 to score.\nShow score.",
+    "15",
+    "Add another point before the last line."
+  ],
+  [
+    "Repeat a greeting",
+    "Show Hello! 3 times.",
+    "Hello!\nHello!\nHello!",
+    "Change 3 to 2 to print fewer greetings."
+  ],
+  [
+    "Check a result",
+    "Let marks be 65.\nIf marks is at least 50, show Pass.\nIf marks is less than 50, show Try again.",
+    "Pass",
+    "Change 65 to 49, then try exactly 50."
+  ],
+  [
+    "Ask for a number",
+    "Ask for apples.\nShow apples times 2.",
+    "apples? 6",
+    "Enter 3 in Input, then press Run to double it."
+  ],
+  [
+    "Share equally",
+    "Let sweets be 24.\nLet friends be 6.\nShow sweets divided by friends.",
+    "4.0",
+    "Try sharing 24 sweets between 8 friends."
+  ]
+]
