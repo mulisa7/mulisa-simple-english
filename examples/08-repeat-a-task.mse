@@ -1,0 +1,3 @@
+count ticket from 1 to 3:
+  say "Ticket {ticket}"
+say "Next order, please."

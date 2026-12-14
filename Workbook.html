@@ -1,0 +1,2743 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>MULISA SIMPLE ENGLISH · Workbook</title>
+<style>
+*{box-sizing:border-box}body{background:#0b1817;color:#eff5e9;font:16px/1.5 system-ui;margin:0}main{max-width:1170px;padding:5vw 4vw;margin:auto}h1{font-size:clamp(26px,5vw,56px);line-height:1.02;letter-spacing:-.045em;margin:14px 0}strong,small{color:#bafa46}small{font-weight:700;letter-spacing:.11em}p{color:#c4d6d0}.tools,.files{display:flex;gap:12px;flex-wrap:wrap;align-items:center}select,button,a{font:inherit;padding:10px;border-radius:10px;border:1px solid #658278;color:inherit;background:#1c332e;max-width:100%}button,a{cursor:pointer}button{background:#bafa46;color:#102622;font-weight:700;padding-inline:24px}a{font-size:14px}.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:20px;margin:24px 0}label{display:block;font-weight:600}textarea{display:block;width:100%;resize:vertical;min-height:320px;padding:16px;font:15px/1.55 Consolas,monospace;border:1px solid #45675b;margin-top:10px;border-radius:14px;color:white;background:#102622}*:focus-visible{outline:3px solid #bafa46;outline-offset:2px}
+</style><main><small>OFFLINE WORKBOOK &nbsp; / &nbsp; MULISA MAPHAHA</small>
+<h1>MULISA <strong>SIMPLE ENGLISH</strong></h1>
+<p>Choose a lesson or write a program. Build it, then save the files. Everything stays on this device.</p>
+<div class="tools"><select id="lesson" aria-label="Lesson"></select><select id="target" aria-label="Output language"></select><button id="build">Build</button></div>
+<div class="panels"><label>My instructions<textarea spellcheck="false" id="src" maxlength="15000"></textarea></label><label>Generated files<textarea spellcheck="false" readonly id="out"></textarea></label></div>
+<p id="note" role="status"></p><div class="files" id="files"></div>
+<p>Save web files together in one folder. Open index.html to see the page. Review any code before running it.</p></main>
+<script>
+"use strict";
+const lib_types=(()=>{
+// What kind of value each name and expression holds in a MULISA SIMPLE ENGLISH program: whole number, decimal, text, yes/no, a list
+// of something, or a record. Python needs it to join text with numbers; Java, C#, C++, Go and Rust need it to declare every
+// name. Also found here: where each name is first given a value, which names a function shares with the main program, and
+// which functions wait or can fail (JavaScript makes those async, Java marks them "throws").
+//
+// Types are strings: int, float, text, bool, null, any, void, list:<type>, rec:<record name>.
+
+const elemOf = t => t && t.startsWith('list:') ? t.slice(5) : t === 'text' ? 'text' : 'any';
+const isList = t => !!t && t.startsWith('list:');
+const isNum = t => t === 'int' || t === 'float';
+
+function widen(a, b) {
+  if (!a || a === 'null') return b || a;
+  if (!b || b === 'null' || a === b) return a;
+  if (isNum(a) && isNum(b)) return 'float';
+  if (a === 'any') return b;
+  if (b === 'any') return a;
+  if (isList(a) && isList(b)) return 'list:' + widen(elemOf(a), elemOf(b));
+  return 'any';
+}
+
+const LOOPS = new Set(['repeat', 'range', 'each', 'while', 'forever']);
+
+function analyse(prog) {
+  const info = {
+    scopes: new Map([['', new Map()]]),          // scope ('' = the main program, else a function's name) -> name -> { type, depth, first, loop, reads }
+    funcs: new Map(),                             // name -> { params: [{ name, type }], ret, async, throws, globals: Set, writesGlobals: Set, node }
+    records: new Map(),                           // record name -> Map field -> type (in the order the fields were made)
+    uses: new Set(),                              // features: input, random, sleep, math, error, page
+    sharedGlobals: new Set(),                     // names of the main program that a function uses
+  };
+  for (const n of prog.body) if (n.k === 'func') info.funcs.set(n.name, { params: n.params.map(name => ({ name, type: null })), ret: null, async: false, throws: false, globals: new Set(), writesGlobals: new Set(), node: n, callsTo: new Set() });
+  // three rounds: a function's parameter types come from the calls, and return types from its "give back" lines
+  for (let round = 0; round < 4; round++) walkProgram(prog, info);
+  // async and throws pass along to the callers
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const f of info.funcs.values()) for (const c of f.callsTo) { const g = info.funcs.get(c); if (!g) continue; if (g.async && !f.async) { f.async = changed = true; } if (g.throws && !f.throws) { f.throws = changed = true; } }
+  }
+  return info;
+}
+
+function walkProgram(prog, info) {
+  for (const s of info.scopes.values()) for (const v of s.values()) { v.reads = 0; v.seen = false; }
+  info.mainAsync = false; info.mainThrows = false;
+  const main = { name: '', vars: info.scopes.get(''), func: null };
+  for (const n of prog.body) if (n.k !== 'func') stmt(n, main, info, 0);
+  for (const n of prog.body) if (n.k === 'func') {
+    const f = info.funcs.get(n.name);
+    if (!info.scopes.has(n.name)) info.scopes.set(n.name, new Map());
+    const vars = info.scopes.get(n.name);
+    for (const p of f.params) { const v = vars.get(p.name) || { depth: 0, first: null, param: true }; v.type = p.type || v.type || 'any'; v.param = true; vars.set(p.name, v); }
+    const sc = { name: n.name, vars, func: f };
+    for (const s of n.body) stmt(s, sc, info, 0);
+  }
+}
+
+function lookup(name, sc, info) {
+  const local = sc.vars.get(name);
+  if (local) return local;
+  if (sc.func) { const g = info.scopes.get('').get(name); if (g) { sc.func.globals.add(name); info.sharedGlobals.add(name); return g; } }
+  return null;
+}
+
+// a name gets a value: the first time (in this scope) is where it is declared
+function define(name, type, sc, info, depth, node, extra = {}) {
+  let v = sc.vars.get(name);
+  if (!v && sc.func) {
+    const g = info.scopes.get('').get(name);
+    if (g && !g.loop) { sc.func.globals.add(name); sc.func.writesGlobals.add(name); info.sharedGlobals.add(name); g.type = widen(g.type, type); return g; }
+  }
+  if (!v) { v = { type, depth, first: node, reads: 0, ...extra }; sc.vars.set(name, v); return v; }
+  if (!v.seen && !v.param && v.first == null) { v.first = node; v.depth = depth; }
+  v.type = widen(v.type, type);
+  Object.assign(v, extra);
+  return v;
+}
+
+function stmt(n, sc, info, depth) {
+  const T = e => typeOf(e, sc, info);
+  const body = (b, d = depth + 1) => { for (const s of b || []) stmt(s, sc, info, d); };
+  switch (n.k) {
+    case 'print': n.values.forEach(T); break;
+    case 'assign': {
+      const t = T(n.value);
+      if (n.value.e === 'record') {
+        const rec = info.records.get(n.value.name) || new Map();
+        for (const p of n.value.pairs) rec.set(p.field, widen(rec.get(p.field), typeOf(p.value, sc, info)));
+        info.records.set(n.value.name, rec);
+      }
+      const v = define(n.name, t, sc, info, depth, n);
+      v.seen = true;
+      n.decl = v.first === n;
+      break;
+    }
+    case 'ask': { info.uses.add('input'); T(n.prompt); const v = define(n.name, n.as === 'text' ? 'text' : n.as, sc, info, depth, n); v.seen = true; n.decl = v.first === n; break; }
+    case 'update': {
+      const t = T(n.value);
+      const v = lookup(n.name, sc, info) || define(n.name, n.op === '+' && t === 'text' ? 'text' : t, sc, info, depth, n);
+      if (sc.func && info.scopes.get('').get(n.name) === v) sc.func.writesGlobals.add(n.name);
+      v.reads++;
+      if (isList(v.type)) { n.list = true; v.type = 'list:' + widen(elemOf(v.type) === 'any' ? null : elemOf(v.type), t); n.elem = elemOf(v.type); }
+      else if (v.type === 'text') n.text = true;
+      else if (n.op === '/' && v.type === 'int') v.type = 'float';
+      else v.type = widen(v.type, t === 'text' ? v.type : t);
+      n.vtype = v.type;
+      break;
+    }
+    case 'remove': case 'sort': case 'reverse': case 'clear': {
+      const v = lookup(n.list || n.name, sc, info); if (v) { v.reads++; n.vtype = v.type; if (sc.func && info.scopes.get('').get(n.list || n.name) === v) sc.func.writesGlobals.add(n.list || n.name); }
+      if (n.value) T(n.value);
+      break;
+    }
+    case 'setField': {
+      const v = lookup(n.obj, sc, info); if (v) v.reads++;
+      const t = T(n.value);
+      const recName = v && v.type && v.type.startsWith('rec:') ? v.type.slice(4) : n.obj;
+      const rec = info.records.get(recName) || new Map();
+      rec.set(n.field, widen(rec.get(n.field), t));
+      info.records.set(recName, rec);
+      n.rec = recName;
+      break;
+    }
+    case 'setItem': { const v = lookup(n.list, sc, info); if (v) { v.reads++; n.vtype = v.type; } T(n.index); T(n.value); break; }
+    case 'if': for (const b of n.branches) { T(b.cond); body(b.body); } body(n.other); break;
+    case 'repeat': T(n.count); body(n.body); break;
+    case 'range': {
+      const t = widen(T(n.from), T(n.to)); if (n.step) T(n.step);
+      define(n.name, t === 'float' ? 'float' : 'int', sc, info, depth + 1, null, { loop: true });
+      body(n.body); break;
+    }
+    case 'each': {
+      const lt = T(n.list);
+      define(n.name, elemOf(lt), sc, info, depth + 1, null, { loop: true });
+      n.ltype = lt;
+      body(n.body); break;
+    }
+    case 'while': T(n.cond); body(n.body); break;
+    case 'forever': body(n.body); break;
+    case 'return': {
+      if (n.value) { const t = T(n.value); if (sc.func) sc.func.ret = widen(sc.func.ret, t); }
+      else if (sc.func && !sc.func.ret) sc.func.ret = 'void';
+      break;
+    }
+    case 'call': T(n.call); break;
+    case 'wait': info.uses.add('sleep'); T(n.seconds); if (sc.func) sc.func.async = true; else info.mainAsync = true; break;
+    case 'try': info.uses.add('error'); body(n.body); body(n.handler); break;
+    case 'fail': info.uses.add('error'); T(n.message); if (sc.func) sc.func.throws = true; else info.mainThrows = true; break;
+    case 'element': case 'when': case 'setText': case 'hide': case 'unhide': case 'style':
+      info.uses.add('page');
+      if (n.text) T(n.text); if (n.value && typeof n.value === 'object') T(n.value); if (n.body) body(n.body); break;
+    default: break;
+  }
+  void LOOPS;
+}
+
+function typeOf(e, sc, info) {
+  const t = typeInner(e, sc, info);
+  e.ty = t;
+  return t;
+}
+
+function typeInner(e, sc, info) {
+  const T = x => typeOf(x, sc, info);
+  switch (e.e) {
+    case 'num': return e.float || !Number.isInteger(e.v) ? 'float' : 'int';
+    case 'str': for (const p of e.parts) if (typeof p !== 'string') T(p); return 'text';
+    case 'bool': return 'bool';
+    case 'null': return 'null';
+    case 'error': return 'text';
+    case 'var': { const v = lookup(e.name, sc, info); if (v) { v.reads++; return v.type || 'any'; } return 'any'; }
+    case 'bin': {
+      const a = T(e.a), b = T(e.b);
+      if (e.op === '+') { if (a === 'text' || b === 'text') return 'text'; if (isList(a) && isList(b)) return widen(a, b); }
+      if (e.op === '/') return 'float';
+      if (e.op === '**') return a === 'int' && b === 'int' ? 'int' : 'float';
+      if (isNum(a) && isNum(b)) return a === 'int' && b === 'int' ? 'int' : 'float';
+      return isNum(a) ? a : isNum(b) ? b : 'any';
+    }
+    case 'neg': return T(e.a);
+    case 'cmp': case 'logic': T(e.a); T(e.b); return 'bool';
+    case 'not': T(e.a); return 'bool';
+    case 'list': { let t = null; for (const x of e.items) t = widen(t, T(x)); return 'list:' + (t || 'any'); }
+    case 'record': for (const p of e.pairs) T(p.value); return 'rec:' + e.name;
+    case 'call': {
+      const f = info.funcs.get(e.name);
+      const types = e.args.map(T);
+      if (f) {
+        types.forEach((t, i) => { if (f.params[i]) f.params[i].type = widen(f.params[i].type, t); });
+        if (sc.func) sc.func.callsTo.add(e.name);
+        if (f.async) { if (sc.func) sc.func.async = true; else info.mainAsync = true; }
+        if (f.throws) { if (sc.func) sc.func.throws = true; else info.mainThrows = true; }
+        return f.ret && f.ret !== 'void' ? f.ret : (f.ret || 'void');
+      }
+      return 'any';
+    }
+    case 'field': {
+      const o = T(e.obj);
+      const rec = info.records.get(o.startsWith('rec:') ? o.slice(4) : e.obj.name);
+      e.rec = o.startsWith('rec:') ? o.slice(4) : e.obj.name;
+      return rec?.get(e.field) || 'any';
+    }
+    case 'item': T(e.index); return elemOf(T(e.list));
+    case 'last': return elemOf(T(e.list));
+    case 'elemValue': return e.num ? 'float' : 'text';
+    case 'fn': {
+      const ts = e.args.map(T), a = ts[0];
+      switch (e.f) {
+        case 'len': return 'int';
+        case 'sum': case 'max': case 'min': return elemOf(a) === 'any' ? 'float' : elemOf(a);
+        case 'avg': case 'sqrt': case 'random': case 'num': return 'float';
+        case 'abs': return a === 'int' ? 'int' : 'float';
+        case 'round': if (ts.length > 1) return 'float'; return 'int';
+        case 'upper': case 'lower': case 'str': case 'trim': return 'text';
+        case 'int': case 'randint': if (e.f === 'randint') info.uses.add('random'); return 'int';
+        case 'words': return 'list:text';
+        case 'choice': info.uses.add('random'); return elemOf(a);
+        case 'max2': case 'min2': return widen(ts[0], ts[1]);
+        default: return 'bool';      // contains, starts, ends, empty, even, odd, divisible, between
+      }
+    }
+    default: return 'any';
+  }
+}
+
+return {elemOf,isList,isNum,widen,analyse,typeOf};})();
+const lib_parse=(()=>{
+// MULISA SIMPLE ENGLISH: a programming language written as plain English sentences, one instruction per line.
+//
+//   repeat 5 times:            -> for _ in range(5):
+//     say "Hello"              ->     print("Hello")
+//
+// This file reads the sentences into a tree of statements and expressions. emit.js writes the tree out as Python,
+// JavaScript and the other languages, web.js as a web page. It runs in the browser and on the server and needs nothing else.
+//
+// Blocks are shown by indenting the lines under a line that ends with ":" (like Python). People who do not indent can close a
+// block with a line that says "end" (or "done") instead.
+
+const NUMBER_WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, fifty: 50, hundred: 100, thousand: 1000 };
+
+// the name of a thing: lower case, without "the"/"a"/"my" in front, words kept apart by single spaces ("the Total Price" -> "total price")
+function key(s) {
+  return String(s || '').toLowerCase().replace(/[’']s\b/g, '').replace(/[^a-z0-9_ ]+/g, ' ').trim().replace(/\s+/g, ' ')
+    .replace(/^(?:the|a|an|my|our|your|this|that)\s+/, '');
+}
+
+// strings are taken out before a line is read, so words inside quotes ("add 1 to x") never look like instructions
+const OPEN = '\u0001', CLOSE = '\u0002';
+function mask(line) {
+  const strings = [];
+  const text = String(line).replace(/"((?:[^"\\]|\\.)*)"|“([^”]*)”/g, (_, a, b) => { strings.push((a ?? b).replace(/\\"/g, '"')); return `${OPEN}${strings.length - 1}${CLOSE}`; });
+  return { text, strings };
+}
+
+const END = /^(?:end|done|end (?:if|repeat|loop|define|function|when|try|for|while)|that's it|finish)$/i;
+const ELSE_IF = /^(?:otherwise|else),? if\s+(.+)$/i;
+const ELSE = /^(?:otherwise|else|if not)$/i;
+const HANDLER = /^(?:if (?:it|that|this) fails|if something goes wrong|if there is an error|on error|catch(?: the error)?|otherwise if it fails)$/i;
+
+const ELEMENTS = {
+  heading: 'h1', title: 'h1', 'big heading': 'h1', 'smaller heading': 'h2', subheading: 'h2', 'small heading': 'h3',
+  text: 'p', paragraph: 'p', words: 'p', button: 'button', 'text box': 'input', 'input box': 'input', input: 'input', box: 'input',
+  'number box': 'number', 'list': 'ul', image: 'img', picture: 'img', link: 'a', line: 'hr', 'output area': 'output',
+};
+// "until guess is secret" runs while guess != secret: a plain comparison is turned around rather than wrapped in "not"
+const OPPOSITE = { '==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>' };
+function negate(e) {
+  if (e && e.e === 'cmp' && OPPOSITE[e.op]) return { ...e, op: OPPOSITE[e.op] };
+  if (e && e.e === 'not') return e.a;
+  return { e: 'not', a: e };
+}
+
+// "called bill that says "Amount"": the name, then the words shown on it
+const NAMED_RE = /\s*(?:called|named)\s+(.+?)(?:\s+(?:that says|which says|saying|showing)\s+(.+))?$/i;
+const KINDS = Object.keys(ELEMENTS).sort((a, b) => b.length - a.length).join('|');
+const ELEMENT_RE = new RegExp(`^(?:show|add|put) (?:a |an |the |another )(${KINDS})\\b\\s*(.*)$|^show (${KINDS})\\s+((?:\\u0001|called |named |that says |saying ).*)$`, 'i');
+function elementMatch(t) {
+  const m = ELEMENT_RE.exec(t);
+  if (!m) return null;
+  const kind = (m[1] || m[3]).toLowerCase(), rest = m[1] ? m[2] : m[4];
+  // "show the list" or "add a button" with nothing after it is a name in the program, not a new part of the page;
+  // "add a list called x" is a list of values ("show a list called x" puts one on the page)
+  if (/^(?:show|add|put) the /i.test(t) && !/(?:called|named)\s/i.test(rest)) return null;
+  if (/^(?:add|put) /i.test(t) && (kind === 'list' || !/(?:called|named)\s|^\u0001/i.test(rest))) return null;
+  return [m[0], kind, rest];
+}
+
+// the colours a page may use, as CSS knows them ("dark blue" -> darkblue)
+const COLOURS = new Set(['black', 'white', 'red', 'green', 'blue', 'yellow', 'orange', 'purple', 'pink', 'brown', 'grey', 'gray', 'silver',
+  'gold', 'navy', 'teal', 'maroon', 'olive', 'lime', 'aqua', 'cyan', 'magenta', 'violet', 'indigo', 'coral', 'salmon', 'tomato', 'crimson', 'khaki',
+  'beige', 'ivory', 'lavender', 'turquoise', 'tan', 'darkblue', 'darkgreen', 'darkred', 'darkgrey', 'darkgray', 'lightblue', 'lightgreen',
+  'lightgrey', 'lightgray', 'lightyellow', 'lightpink', 'skyblue', 'royalblue', 'steelblue', 'forestgreen', 'seagreen', 'hotpink', 'darkorange',
+  'slategray', 'slategrey', 'whitesmoke', 'mintcream', 'midnightblue', 'chocolate', 'plum', 'orchid', 'transparent']);
+function colourOf(s) {
+  const t = String(s || '').trim().toLowerCase().replace(/^(?:the colour|the color|colour|color)\s+/, '');
+  if (/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/.test(t)) return t;
+  const joined = t.replace(/\s+/g, '');
+  return COLOURS.has(joined) ? joined : null;
+}
+
+/** Read a whole program. Returns { body, names, errors }: errors are lines that are not MULISA SIMPLE ENGLISH (the AI writes those). */
+function parse(source) {
+  const lines = [];
+  String(source || '').replace(/\r/g, '').split('\n').forEach((raw, no) => {
+    const expanded = raw.replace(/\t/g, '    ');
+    const text = expanded.trim().replace(/[.;]\s*$/, '').replace(/:\s*$/, '').trim();
+    if (!text) return;
+    lines.push({ no, indent: expanded.length - expanded.trimStart().length, text, raw: raw.trim(), colon: /:\s*$/.test(raw.trim()) });
+  });
+  const names = collectNames(lines);
+  const p = new Parser(lines, names);
+  const body = p.block(0, 0, false).body;
+  return { body, names, errors: p.unknown };
+}
+
+// first pass: every name the program makes (variables, lists, records, functions, page parts), so that later lines can use names of
+// more than one word ("the total price") and call functions without brackets
+function collectNames(lines) {
+  const n = { vars: new Set(), lists: new Set(), records: new Map(), funcs: new Map(), elems: new Map() };
+  const maybe = [];   // "number of apples" is a name, unless the part after "of" is a record ("the age of person")
+  const add = s => { const k = key(s); if (k && !/^(?:text|background|page|value|words) (?:of|in)\b/.test(k) && !/[’']s\b/.test(s)) (/\bof\b/.test(k) ? maybe.push(k) : n.vars.add(k)); return k; };
+  for (const L of lines) {
+    const t = mask(L.text).text;
+    let m;
+    if ((m = /^(?:set|change) (.+?) (?:to|equal to|equals?) (.+)$/i.exec(t))) {
+      if (!/^the (?:text|value|words) (?:of|in) /i.test(m[1]) && !/[’']s\b/i.test(m[1]) && !/^item /i.test(m[1])) {
+        const k = add(m[1]);
+        if (/^(?:a |an )?(?:empty |new )?list\b|^\[/i.test(m[2])) n.lists.add(k);
+      }
+    } else if ((m = /^let (.+?) be (.+)$/i.exec(t))) { const k = add(m[1]); if (/^(?:a |an )?(?:empty |new )?list\b|^\[/i.test(m[2])) n.lists.add(k); }
+    else if ((m = /^remember (.+) as (.+)$/i.exec(t))) add(m[2]);
+    else if ((m = /^make (?:a |an )?(?:empty |new )?list (?:called|named) (.+?)(?: with (.+))?$/i.exec(t))) n.lists.add(add(m[1]));
+    else if ((m = /^make (?:a |an )?(?:new )?(?:record|dictionary|object|map) (?:called|named) (.+?)(?: with (.+))?$/i.exec(t))) n.records.set(add(m[1]), new Set());
+    else if ((m = /^ask\b.* (?:as|in|into) (.+)$/i.exec(t))) add(m[1]);
+    else if (/^count from /i.test(t)) n.vars.add('number');
+    else if ((m = /^(?:repeat with|count|for each|for every|for) (.+?) from /i.exec(t))) add(m[1]);
+    else if ((m = /^(?:for each|for every|for|with each) (.+?) in /i.exec(t))) add(m[1]);
+    else if ((m = FUNC_RE.exec(t))) {
+      const params = splitList(m[2] || '').map(key).filter(Boolean);
+      n.funcs.set(key(m[1]), { params });
+      for (const q of params) n.vars.add(q);
+    } else if ((m = elementMatch(t))) {
+      const named = NAMED_RE.exec(m[2]);
+      if (named) n.elems.set(key(named[1]), ELEMENTS[m[1].toLowerCase()]);
+    }
+  }
+  for (const k of maybe) if (!n.records.has(k.split(/ of /).pop())) n.vars.add(k);
+  return n;
+}
+const FUNC_RE = /^(?:define|to|function|make a function called|define a function called|create a function called|a function called) (.+?)(?: (?:with|that takes|taking|using|given|needing) (.+))?$/i;
+
+// "a, b and c" -> ['a', 'b', 'c'] (masked text, so a comma inside a string is never a separator)
+function splitList(s) {
+  return String(s || '').split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(x => x.trim()).filter(Boolean);
+}
+
+class Parser {
+  constructor(lines, names) { this.lines = lines; this.names = names; this.unknown = []; this.loopDepth = 0; }
+
+  // the lines of one block: deeper than indent, or (endMode) up to a line that says "end"
+  block(i, indent, endMode) {
+    const body = [];
+    while (i < this.lines.length) {
+      const L = this.lines[i];
+      if (L.indent < indent) break;
+      if (endMode && L.indent === indent && (END.test(L.text) || ELSE_IF.test(L.text) || ELSE.test(L.text) || HANDLER.test(L.text))) break;
+      if (END.test(L.text)) { i++; continue; }
+      const r = this.statement(i);
+      if (r.node) body.push(r.node);
+      i = r.next;
+    }
+    return { body, next: i };
+  }
+
+  // the body of a line that opens a block (if, repeat, define ...)
+  child(i) {
+    const L = this.lines[i], nx = this.lines[i + 1];
+    if (nx && nx.indent > L.indent) return this.block(i + 1, nx.indent, false);
+    // no indent: the block runs to a line that says "end" at the same depth, if there is one before the code goes back out
+    for (let j = i + 1; j < this.lines.length && this.lines[j].indent >= L.indent; j++) {
+      if (this.lines[j].indent === L.indent && END.test(this.lines[j].text)) return { ...this.block(i + 1, L.indent, true), endMode: true };
+    }
+    return { body: [], next: i + 1 };
+  }
+
+  closeEnd(r) {
+    // an "end" that closed an unindented block is used up here
+    if (r.endMode && this.lines[r.next] && END.test(this.lines[r.next].text)) return r.next + 1;
+    return r.next;
+  }
+
+  // a line that cannot be read is kept as an "unknown" line (the AI writes those) instead of stopping the whole program
+  statement(i) {
+    try { return this.statementInner(i); } catch {
+      const L = this.lines[i];
+      this.unknown.push({ line: L.no, text: L.raw });
+      return { node: { k: 'unknown', text: L.raw, line: L.no }, next: i + 1 };
+    }
+  }
+
+  statementInner(i) {
+    const L = this.lines[i];
+    const { text, strings } = mask(L.text);
+    const ex = s => this.expr(s, strings);
+    const node = (n, next = i + 1) => ({ node: { ...n, line: L.no }, next });
+    const opener = (n, wrap) => {
+      if (n.k === 'each' || n.k === 'range' || n.k === 'repeat' || n.k === 'while' || n.k === 'forever') this.loopDepth++;
+      const r = this.child(i);
+      if (n.k === 'each' || n.k === 'range' || n.k === 'repeat' || n.k === 'while' || n.k === 'forever') this.loopDepth--;
+      return { node: { ...n, body: r.body, line: L.no, ...(wrap || {}) }, next: this.closeEnd(r) };
+    };
+    let m;
+
+    if ((m = /^(?:note|comment)\b:?\s*(.*)$/i.exec(L.text)) || (m = /^(?:#|\/\/)\s?(.*)$/.exec(L.text))) return node({ k: 'comment', text: m[1] });
+
+    // ---- the page: parts, events, styling (web.js writes these; other languages leave them to the AI)
+    if ((m = elementMatch(text))) {
+      const kind = ELEMENTS[m[1].toLowerCase()];
+      let rest = m[2], name = null, href = null;
+      const named = NAMED_RE.exec(rest);
+      if (named) { name = key(named[1]); rest = `${rest.slice(0, named.index)} ${named[2] || ''}`.trim(); }
+      const to = /\s+(?:to|going to|that goes to)\s+(.+)$/i.exec(rest);
+      if (kind === 'a' && to) { href = ex(to[1]); rest = rest.slice(0, to.index); }
+      const label = rest.trim().replace(/^(?:that says|saying|with|showing)\s+/i, '');
+      return node({ k: 'element', kind, name, text: label ? ex(label) : null, href });
+    }
+    if ((m = /^when (?:the )?(?:page|window|app) (?:loads|opens|starts|is ready)$/i.exec(text))) return opener({ k: 'when', event: 'load', target: null });
+    if ((m = /^when (?:the )?(?:button )?(.+?) is (?:clicked|pressed|tapped)$/i.exec(text)) || (m = /^when (?:someone |you )?(?:clicks?|presses?|taps?) (?:on )?(?:the )?(?:button )?(.+)$/i.exec(text))) return opener({ k: 'when', event: 'click', target: key(m[1]) });
+    if ((m = /^when (?:the )?(.+?) (?:changes|is changed|is typed in|gets typed in)$/i.exec(text))) return opener({ k: 'when', event: 'input', target: key(m[1]) });
+    if ((m = /^(?:set|change) the (?:text|words) (?:of|in) (.+?) to (.+)$/i.exec(text))) return node({ k: 'setText', elem: key(m[1]), value: ex(m[2]) });
+    if ((m = /^(?:show|put|write) (.+) (?:in|into|inside) (?:the )?(.+)$/i.exec(text)) && this.names.elems.has(key(m[2]))) return node({ k: 'setText', elem: key(m[2]), value: ex(m[1]) });
+    if ((m = /^hide (.+)$/i.exec(text)) && this.names.elems.has(key(m[1]))) return node({ k: 'hide', elem: key(m[1]) });
+    if ((m = /^show (.+)$/i.exec(text)) && this.names.elems.has(key(m[1]))) return node({ k: 'unhide', elem: key(m[1]) });
+    if ((m = /^use (?:the )?font (.+)$/i.exec(text))) return node({ k: 'style', target: null, prop: 'font', value: strings[+(/\u0001(\d+)/.exec(m[1]) || [])[1]] ?? m[1].trim() });
+    if ((m = /^make (?:the )?page (dark|light)$/i.exec(text))) return node({ k: 'style', target: null, prop: 'theme', value: m[1].toLowerCase() });
+    if ((m = /^make (?:the )?(?:page )?background (.+)$/i.exec(text)) && colourOf(m[1])) return node({ k: 'style', target: null, prop: 'background', value: colourOf(m[1]) });
+    if ((m = /^make (?:the )?(?:text|writing|words) (.+)$/i.exec(text)) && colourOf(m[1])) return node({ k: 'style', target: null, prop: 'color', value: colourOf(m[1]) });
+    if ((m = /^make (.+?)(?:[’']s| ) ?background (.+)$/i.exec(text)) && this.names.elems.has(key(m[1])) && colourOf(m[2])) return node({ k: 'style', target: key(m[1]), prop: 'background', value: colourOf(m[2]) });
+    if ((m = /^make (?:the )?(.+?) (bold|bigger|big|large|larger|smaller|small|round|rounded|centred|centered|wide)$/i.exec(text)) && (this.names.elems.has(key(m[1])) || /^(?:buttons?|headings?|text)$/i.test(m[1]))) return node({ k: 'style', target: key(m[1]), prop: m[2].toLowerCase(), value: true });
+    if ((m = /^make (?:the )?(.+?) (.+)$/i.exec(text)) && (this.names.elems.has(key(m[1])) || /^(?:buttons?|headings?)$/i.test(m[1])) && colourOf(m[2])) return node({ k: 'style', target: key(m[1]), prop: 'color', value: colourOf(m[2]) });
+
+    // ---- saying things
+    if (/^(?:say|print) (?:nothing|a blank line|an empty line)$/i.test(text)) return node({ k: 'print', values: [] });
+    if ((m = /^(?:say|show|print|display|write(?: out)?|tell (?:the user|me|them))\s+(.+)$/i.exec(text))) return node({ k: 'print', values: this.args(m[1], strings) });
+
+    // ---- lists and records
+    if ((m = /^make (?:a |an )?(?:empty |new )?list (?:called|named) (.+?)(?: (?:with|of|holding|containing) (.+))?$/i.exec(text))) return node({ k: 'assign', name: key(m[1]), value: { e: 'list', items: m[2] ? this.args(m[2], strings) : [] } });
+    if ((m = /^make (?:a |an )?(?:new )?(?:record|dictionary|object|map) (?:called|named) (.+?)(?: with (.+))?$/i.exec(text))) {
+      const pairs = [];
+      for (const part of String(m[2] || '').split(/\s*,\s*(?:and\s+)?|\s+and\s+(?=\w+\s*(?:is\s|:|\u0001|\d|true|false|yes|no))/i).filter(Boolean)) {
+        const pm = /^(?:the )?([a-z_][\w]*(?: [a-z_][\w]*)?)\s*(?:is|:|=|of)?\s+(.+)$/i.exec(part.trim());
+        if (pm) pairs.push({ field: key(pm[1]), value: ex(pm[2]) });
+      }
+      const rec = this.names.records.get(key(m[1]));
+      for (const p of pairs) rec?.add(p.field);
+      return node({ k: 'assign', name: key(m[1]), value: { e: 'record', name: key(m[1]), pairs } });
+    }
+
+    // ---- names for values
+    if ((m = /^(?:set|change) (.+?) (?:to|equal to|equals?) (.+)$/i.exec(text)) || (m = /^let (.+?) be (.+)$/i.exec(text)) || (m = /^make (.+?) equal (?:to )?(.+)$/i.exec(text))
+      || ((m = /^([a-z_]\w*(?: [a-z_]\w*){0,3})\s*=\s*(.+)$/i.exec(text)) && !/^(?:if|while|until|repeat|for|say|show|print|when|otherwise|else|give|return)\b/i.test(text))) {
+      const target = m[1].trim();
+      let tm;
+      if ((tm = /^item (.+?) (?:of|in) (.+)$/i.exec(target))) return node({ k: 'setItem', list: key(tm[2]), index: ex(tm[1]), value: ex(m[2]) });
+      if ((tm = /^(?:the )?(.+?)[’']s (.+)$/i.exec(target)) || ((tm = /^(?:the )?(\w+) of (.+)$/i.exec(target)) && this.names.records.has(key(tm[2])) && (tm = [tm[0], tm[2], tm[1]]))) {
+        this.names.records.get(key(tm[1]))?.add(key(tm[2]));
+        return node({ k: 'setField', obj: key(tm[1]), field: key(tm[2]), value: ex(m[2]) });
+      }
+      return node({ k: 'assign', name: key(target), value: ex(m[2]) });
+    }
+    if ((m = /^remember (.+) as (.+)$/i.exec(text))) return node({ k: 'assign', name: key(m[2]), value: ex(m[1]) });
+
+    // ---- changing a number, a text or a list
+    if ((m = /^(?:add|append|put) (.+) (?:to|onto|into|on to|at the end of) (.+)$/i.exec(text))) return node({ k: 'update', op: '+', name: key(m[2]), value: ex(m[1]) });
+    if ((m = /^(?:subtract|take away|take) (.+) (?:from|away from) (.+)$/i.exec(text))) return node({ k: 'update', op: '-', name: key(m[2]), value: ex(m[1]) });
+    if ((m = /^(?:increase|raise) (.+?) by (.+)$/i.exec(text))) return node({ k: 'update', op: '+', name: key(m[1]), value: ex(m[2]) });
+    if ((m = /^(?:decrease|lower|reduce) (.+?) by (.+)$/i.exec(text))) return node({ k: 'update', op: '-', name: key(m[1]), value: ex(m[2]) });
+    if ((m = /^multiply (.+?) by (.+)$/i.exec(text))) return node({ k: 'update', op: '*', name: key(m[1]), value: ex(m[2]) });
+    if ((m = /^divide (.+?) by (.+)$/i.exec(text))) return node({ k: 'update', op: '/', name: key(m[1]), value: ex(m[2]) });
+    if ((m = /^(?:add one to|increase) (.+)$/i.exec(text))) return node({ k: 'update', op: '+', name: key(m[1]), value: { e: 'num', v: 1 } });
+    // only for a list the program has made: "sort the words by how long they are" is not plain MULISA SIMPLE ENGLISH, so Amigo writes it
+    const made = s => this.names.vars.has(key(s)) || this.names.lists.has(key(s));
+    if (((m = /^remove (.+) from (.+)$/i.exec(text)) || (m = /^take (.+) out of (.+)$/i.exec(text))) && made(m[2])) return node({ k: 'remove', list: key(m[2]), value: ex(m[1]) });
+    if ((m = /^sort (.+?)(?: (from (?:biggest|largest|highest) to (?:smallest|lowest)|in reverse(?: order)?|backwards|from z to a|largest first|biggest first)| (?:from smallest to (?:biggest|largest)|from a to z|smallest first))?$/i.exec(text)) && made(m[1])) return node({ k: 'sort', list: key(m[1]), desc: !!m[2] });
+    if ((m = /^(?:reverse|flip) (.+)$/i.exec(text)) && made(m[1])) return node({ k: 'reverse', list: key(m[1]) });
+    if ((m = /^(?:clear|empty|wipe) (.+)$/i.exec(text)) && made(m[1])) return node({ k: 'clear', name: key(m[1]) });
+
+    // ---- decisions
+    if ((m = /^if (.+?)(?:,? then |, )(.+)$/i.exec(text)) && /^(?:say|show|print|set|add|subtract|stop|skip|give back|return|call|change|increase|decrease|remove|wait|fail)\b/i.test(m[2])) {
+      const inner = new Parser([{ ...L, text: L.text.slice(L.text.length - this.unmaskLen(m[2], strings)) }], this.names);
+      inner.loopDepth = this.loopDepth;
+      const r = inner.statementInner(0);
+      this.unknown.push(...inner.unknown);
+      return node({ k: 'if', branches: [{ cond: ex(m[1]), body: r.node ? [r.node] : [] }], other: null });
+    }
+    if ((m = /^if (.+)$/i.exec(text))) {
+      const first = this.child(i);
+      const branches = [{ cond: ex(m[1]), body: first.body }];
+      let other = null, next = first.next, closedByEnd = first.endMode && this.lines[next] && END.test(this.lines[next].text);
+      while (!closedByEnd && next < this.lines.length && this.lines[next].indent === L.indent) {
+        const N = this.lines[next], nm = mask(N.text);
+        let em;
+        if ((em = ELSE_IF.exec(nm.text))) {
+          const r = this.child(next);
+          branches.push({ cond: this.expr(em[1], nm.strings), body: r.body });
+          next = r.next; closedByEnd = r.endMode && this.lines[next] && END.test(this.lines[next].text);
+        } else if (ELSE.test(N.text)) {
+          const r = this.child(next);
+          other = r.body; next = r.next; closedByEnd = r.endMode && this.lines[next] && END.test(this.lines[next].text);
+          break;
+        } else break;
+      }
+      if (closedByEnd) next++;
+      return { node: { k: 'if', branches, other, line: L.no }, next };
+    }
+
+    // ---- repeating
+    if ((m = /^(?:repeat|do this|do the following|do these|loop)(?: (?:this|the following|these lines|these))? (.+?) times?$/i.exec(text))) return opener({ k: 'repeat', count: ex(m[1]) });
+    if (/^(?:repeat|loop|keep going|keep repeating)? ?(?:forever|always|for ever)$/i.test(text) || /^forever$/i.test(text)) return opener({ k: 'forever' });
+    if ((m = /^(?:repeat |keep going |keep repeating |loop |do this )?(?:while|as long as) (.+)$/i.exec(text))) return opener({ k: 'while', cond: ex(m[1]) });
+    if ((m = /^(?:repeat |keep going |keep repeating |loop |do this )?until (.+)$/i.exec(text))) return opener({ k: 'while', cond: negate(ex(m[1])) });
+    if ((m = /^count from (.+?) (to|up to|down to|until|through) (.+?)(?: by (.+))?$/i.exec(text))) return opener({ k: 'range', name: 'number', from: ex(m[1]), to: ex(m[3]), step: m[4] ? ex(m[4]) : null, down: /down/i.test(m[2]) });
+    if ((m = /^(?:repeat with|count|for each|for every|for|count with) (.+?) from (.+?) (to|up to|down to|until|through|thru) (.+?)(?: (?:by|in steps of|going up by|going down by) (.+))?$/i.exec(text))) {
+      const down = /down/i.test(m[3]);
+      return opener({ k: 'range', name: key(m[1]), from: ex(m[2]), to: ex(m[4]), step: m[5] ? ex(m[5]) : null, down });
+    }
+    if ((m = /^(?:for each|for every|for|with each|go through each|go through every) (.+?) in (.+)$/i.exec(text))) return opener({ k: 'each', name: key(m[1]), list: ex(m[2]) });
+    if (/^(?:stop|break|stop the loop|stop repeating|leave the loop|get out of the loop|stop looping)$/i.test(text)) return node({ k: 'break' });
+    if (/^(?:skip|continue|skip this one|skip to the next(?: one)?|go to the next(?: one)?|next one)$/i.test(text)) return node({ k: 'continue' });
+
+    // ---- functions
+    if ((m = FUNC_RE.exec(text)) && !/^to\s/i.test(text) || (m = /^to ([a-z][\w ]*?)(?: (?:with|that takes|taking|using|given) (.+))?$/i.exec(text)) && L.colon) {
+      return opener({ k: 'func', name: key(m[1]), params: splitList(m[2] || '').map(key).filter(Boolean) });
+    }
+    if ((m = /^(?:give back|return|answer with|send back|hand back|give)\s+(.+)$/i.exec(text))) return node({ k: 'return', value: /^nothing$/i.test(m[1]) ? null : ex(m[1]) });
+    if (/^(?:return|give back nothing|stop here|leave)$/i.test(text)) return node({ k: 'return', value: null });
+    if ((m = /^(?:call|run|do|use) (.+?)(?: (?:with|using|on|for|giving it) (.+))?$/i.exec(text)) && this.findFunc(key(m[1]))) return node({ k: 'call', call: { e: 'call', name: this.findFunc(key(m[1])), args: m[2] ? this.args(m[2], strings) : [] } });
+    {
+      const f = this.funcAtStart(text);
+      if (f) return node({ k: 'call', call: { e: 'call', name: f.name, args: f.rest ? this.args(f.rest, strings) : [] } });
+    }
+
+    // ---- asking, waiting, errors
+    if ((m = /^ask (?:the user |them |me )?(?:(for a (?:whole )?number|for a word|for some text|for text)\s*)?(.+?)(?:,)? and (?:save|store|keep|put|remember|call) (?:it|the answer|the reply|their answer|what they type) (?:as|in|into) (.+)$/i.exec(text))
+      || (m = /^ask (?:the user |them |me )?(?:(for a (?:whole )?number|for a word|for text)\s*)?(.+?) (?:as|into) (.+)$/i.exec(text))) {
+      const as = !m[1] ? 'text' : /whole/i.test(m[1]) ? 'int' : /number/i.test(m[1]) ? 'float' : 'text';
+      return node({ k: 'ask', prompt: ex(m[2]), name: key(m[3]), as });
+    }
+    if ((m = /^(?:wait|pause|sleep|rest)(?: for)? (.+?) (seconds?|secs?|milliseconds?|ms|minutes?|mins?)$/i.exec(text))) {
+      const mul = /^m(?:s|illi)/i.test(m[2]) ? 0.001 : /^min/i.test(m[2]) ? 60 : 1;
+      const e = ex(m[1]);
+      return node({ k: 'wait', seconds: mul === 1 ? e : { e: 'bin', op: '*', a: e, b: { e: 'num', v: mul, float: mul < 1 } } });
+    }
+    if (/^(?:try|try this|try to do this|try the following|try these)$/i.test(text)) {
+      const r = this.child(i);
+      let next = r.next, handler = [];
+      if (this.lines[next] && this.lines[next].indent === L.indent && HANDLER.test(this.lines[next].text)) { const h = this.child(next); handler = h.body; next = h.next; if (h.endMode && this.lines[next] && END.test(this.lines[next].text)) next++; }
+      else if (r.endMode && this.lines[next] && END.test(this.lines[next].text)) next++;
+      return { node: { k: 'try', body: r.body, handler, line: L.no }, next };
+    }
+    if ((m = /^(?:fail with|fail saying|raise|throw|stop with(?: the error| an error)?|complain|give an error saying|show an error) (.+)$/i.exec(text))) return node({ k: 'fail', message: ex(m[1]) });
+
+    // ---- not MULISA SIMPLE ENGLISH: kept, so the AI can write this line
+    this.unknown.push({ line: L.no, text: L.raw });
+    return node({ k: 'unknown', text: L.raw });
+  }
+
+  unmaskLen(maskedTail, strings) {
+    return maskedTail.replace(/\u0001(\d+)\u0002/g, (_, n) => `"${strings[+n].replace(/"/g, '\\"')}"`).length;
+  }
+
+  findFunc(k) {
+    if (this.names.funcs.has(k)) return k;
+    const s = k.replace(/^(?:the )?function /, '');
+    return this.names.funcs.has(s) ? s : null;
+  }
+
+  // a line that starts with a function's name: "greet with "Sam"", "draw a square"
+  funcAtStart(text) {
+    const words = text.split(/\s+/);
+    for (let n = Math.min(5, words.length); n >= 1; n--) {
+      const k = key(words.slice(0, n).join(' '));
+      if (this.names.funcs.has(k)) {
+        let rest = words.slice(n).join(' ').trim();
+        if (rest && !/^(?:with|using|on|for|of|giving it)\s/i.test(rest)) return null;
+        rest = rest.replace(/^(?:with|using|on|for|of|giving it)\s+/i, '');
+        return { name: k, rest };
+      }
+    }
+    return null;
+  }
+
+  args(s, strings) {
+    const ex = new Expr(s, strings, this.names);
+    const out = ex.items();
+    if (!ex.done()) throw new Error('bad list');
+    return out;
+  }
+
+  expr(s, strings) {
+    const ex = new Expr(s, strings, this.names);
+    const e = ex.full();
+    if (!ex.done()) throw new Error('not understood');
+    return e;
+  }
+}
+
+// ---------------------------------------------------------------- expressions
+
+function tokenize(text, strings) {
+  const out = [];
+  const re = /\u0001(\d+)\u0002|(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|([’']s)\b|(>=|<=|==|!=|=>|[-+*/%()<>=,[\]^])|\S/g;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m[1] !== undefined) out.push({ t: 'str', v: strings[+m[1]] });
+    else if (m[2] !== undefined) out.push({ t: 'num', v: Number(m[2]), float: m[2].includes('.') });
+    else if (m[3] !== undefined) out.push({ t: 'w', v: m[3].toLowerCase(), raw: m[3] });
+    else if (m[4] !== undefined) out.push({ t: 'poss' });
+    else if (m[5] !== undefined) out.push({ t: 's', v: m[5] });
+    else out.push({ t: 'bad', v: m[0] });
+  }
+  return out;
+}
+
+class Expr {
+  constructor(text, strings, names) { this.toks = tokenize(text, strings); this.i = 0; this.names = names; this.strings = strings; }
+  peek(o = 0) { return this.toks[this.i + o]; }
+  done() { return this.i >= this.toks.length; }
+  isW(...ws) { return ws.every((w, j) => { const t = this.peek(j); return t && t.t === 'w' && t.v === w; }); }
+  // accept a phrase ("is greater than"); returns true and moves past it
+  take(phrase) {
+    const ws = phrase.split(' ');
+    if (!this.isW(...ws)) return false;
+    this.i += ws.length; return true;
+  }
+  takeAny(...phrases) { for (const p of phrases) if (this.take(p)) return p; return null; }
+  sym(v) { const t = this.peek(); if (t && t.t === 's' && t.v === v) { this.i++; return true; } return false; }
+
+  full() { return this.or(); }
+
+  // "a, b and c": items of a list or the values given to a function
+  items() {
+    const out = [];
+    if (this.done()) return out;
+    out.push(this.cmp());
+    while (!this.done()) {
+      if (this.sym(',')) { this.take('and'); out.push(this.cmp()); } else if (this.take('and')) out.push(this.cmp()); else break;
+    }
+    return out;
+  }
+
+  or() { let a = this.and(); while (this.take('or')) a = { e: 'logic', op: 'or', a, b: this.and() }; return a; }
+  and() {
+    let a = this.not();
+    while (this.isW('and') && !this.listContext) { this.i++; a = { e: 'logic', op: 'and', a, b: this.not() }; }
+    return a;
+  }
+  not() {
+    if (this.take('not') || this.take('it is not true that')) return { e: 'not', a: this.not() };
+    return this.cmp();
+  }
+
+  cmp() {
+    const a = this.add();
+    const t = this.peek();
+    if (!t) return a;
+    if (t.t === 's' && ['==', '!=', '>', '<', '>=', '<=', '='].includes(t.v)) { this.i++; return { e: 'cmp', op: t.v === '=' ? '==' : t.v, a, b: this.add() }; }
+    let neg = false, p;
+    if (this.take('does not equal') || this.take('is not equal to')) return { e: 'cmp', op: '!=', a, b: this.add() };
+    if (this.take('equals') || this.take('is equal to') || this.take('is the same as')) return { e: 'cmp', op: '==', a, b: this.add() };
+    if (this.take('does not contain')) return { e: 'not', a: { e: 'fn', f: 'contains', args: [a, this.add()] } };
+    if (this.take('contains') || this.take('includes') || this.take('has in it')) return { e: 'fn', f: 'contains', args: [a, this.add()] };
+    if (this.take('starts with') || this.take('begins with')) return { e: 'fn', f: 'starts', args: [a, this.add()] };
+    if (this.take('ends with')) return { e: 'fn', f: 'ends', args: [a, this.add()] };
+    if (!this.take('is') && !this.take('are')) return a;
+    if (this.take('not')) neg = true;
+    const wrap = e => neg ? { e: 'not', a: e } : e;
+    const orEq = () => this.take('or equal to') || this.take('or the same as');
+    if ((p = this.takeAny('greater than', 'more than', 'bigger than', 'larger than', 'higher than', 'over', 'above', 'after'))) { const ge = orEq(); return wrap({ e: 'cmp', op: ge ? '>=' : '>', a, b: this.add() }); }
+    if ((p = this.takeAny('less than', 'smaller than', 'fewer than', 'lower than', 'under', 'below', 'before'))) { const le = orEq(); return wrap({ e: 'cmp', op: le ? '<=' : '<', a, b: this.add() }); }
+    if (this.takeAny('at least', 'no less than')) return wrap({ e: 'cmp', op: '>=', a, b: this.add() });
+    if (this.takeAny('at most', 'no more than')) return wrap({ e: 'cmp', op: '<=', a, b: this.add() });
+    if (this.take('empty') || this.take('blank')) return wrap({ e: 'fn', f: 'empty', args: [a] });
+    if (this.take('even')) return wrap({ e: 'fn', f: 'even', args: [a] });
+    if (this.take('odd')) return wrap({ e: 'fn', f: 'odd', args: [a] });
+    if (this.takeAny('divisible by', 'a multiple of')) return wrap({ e: 'fn', f: 'divisible', args: [a, this.add()] });
+    if (this.take('between')) { const lo = this.add(); this.take('and'); const hi = this.add(); return wrap({ e: 'fn', f: 'between', args: [a, lo, hi] }); }
+    if (this.takeAny('in', 'one of', 'inside')) return wrap({ e: 'fn', f: 'contains', args: [this.add(), a] });
+    this.take('equal to'); this.take('the same as');
+    return { e: 'cmp', op: neg ? '!=' : '==', a, b: this.add() };
+  }
+
+  add() {
+    let a = this.mul();
+    for (;;) {
+      if (this.sym('+') || this.take('plus') || this.take('joined with') || this.take('followed by') || this.take('added to')) a = { e: 'bin', op: '+', a, b: this.mul() };
+      else if (this.sym('-') || this.take('minus') || this.take('take away')) a = { e: 'bin', op: '-', a, b: this.mul() };
+      else return a;
+    }
+  }
+  mul() {
+    let a = this.pow();
+    for (;;) {
+      if (this.sym('*') || this.take('times') || this.take('multiplied by')) a = { e: 'bin', op: '*', a, b: this.pow() };
+      else if (this.sym('/') || this.take('divided by') || this.take('shared between') || this.take('split between')) a = { e: 'bin', op: '/', a, b: this.pow() };
+      else if (this.sym('%') || this.take('modulo') || this.take('mod')) a = { e: 'bin', op: '%', a, b: this.pow() };
+      else return a;
+    }
+  }
+  pow() {
+    const a = this.unary();
+    if (this.sym('^') || this.take('to the power of') || this.take('raised to the power of') || this.take('raised to')) return { e: 'bin', op: '**', a, b: this.unary() };
+    return a;
+  }
+  unary() {
+    if (this.sym('-') || this.take('minus') || this.take('negative')) return { e: 'neg', a: this.unary() };
+    return this.postfix(this.primary());
+  }
+
+  postfix(a) {
+    for (;;) {
+      const t = this.peek();
+      if (t && t.t === 'poss') {
+        this.i++;
+        const f = this.peek();
+        if (!f || f.t !== 'w') throw new Error('field');
+        this.i++;
+        a = { e: 'field', obj: a, field: f.v };
+        continue;
+      }
+      if (this.take('squared')) { a = { e: 'bin', op: '*', a, b: a }; continue; }
+      if (this.take('cubed')) { a = { e: 'bin', op: '*', a: { e: 'bin', op: '*', a, b: a }, b: a }; continue; }
+      if (this.take('rounded to')) { const n = this.unary(); this.takeAny('decimal places', 'decimal place', 'places', 'place', 'digits'); a = { e: 'fn', f: 'round', args: [a, n] }; continue; }
+      if (this.take('rounded') || this.take('rounded off')) { a = { e: 'fn', f: 'round', args: [a] }; continue; }
+      if (this.takeAny('in uppercase', 'in upper case', 'in capitals', 'in capital letters', 'in caps')) { a = { e: 'fn', f: 'upper', args: [a] }; continue; }
+      if (this.takeAny('in lowercase', 'in lower case', 'in small letters')) { a = { e: 'fn', f: 'lower', args: [a] }; continue; }
+      if (this.takeAny('as text', 'as words', 'as a string')) { a = { e: 'fn', f: 'str', args: [a] }; continue; }
+      if (this.takeAny('as a whole number', 'as an integer')) { a = { e: 'fn', f: 'int', args: [a] }; continue; }
+      if (this.takeAny('as a number', 'as a decimal')) { a = { e: 'fn', f: 'num', args: [a] }; continue; }
+      if (this.takeAny('with spaces trimmed', 'trimmed', 'without spaces at the ends')) { a = { e: 'fn', f: 'trim', args: [a] }; continue; }
+      return a;
+    }
+  }
+
+  // a name of one or more words that the program made ("total price"), longest first
+  nameAt(set) {
+    const words = [];
+    for (let j = 0; j < 5; j++) { const t = this.peek(j); if (!t || t.t !== 'w') break; words.push(t.v); }
+    let start = 0;
+    while (start < words.length && ['the', 'a', 'an', 'my', 'our', 'your'].includes(words[start])) start++;
+    // a name that is itself "a" (set a to 17) is tried before "a" is read as a little word in front of a name
+    for (const from of start ? [0, start] : [0]) {
+      for (let n = words.length; n > from; n--) {
+        const k = words.slice(from, n).join(' ');
+        if (set.has(k)) { this.i += n; return k; }
+      }
+    }
+    return null;
+  }
+
+  primary() {
+    const t = this.peek();
+    if (!t) throw new Error('missing value');
+    if (t.t === 'num') { this.i++; return { e: 'num', v: t.v, float: t.float }; }
+    if (t.t === 'str') { this.i++; return this.str(t.v); }
+    if (t.t === 's' && t.v === '(') { this.i++; const e = this.or(); if (!this.sym(')')) throw new Error('missing )'); return e; }
+    if (t.t === 's' && t.v === '[') {
+      this.i++; const items = [];
+      while (!this.sym(']')) { items.push(this.cmp()); this.sym(','); if (this.done()) throw new Error('missing ]'); }
+      return { e: 'list', items };
+    }
+    if (t.t !== 'w') throw new Error(`unexpected ${t.v || t.t}`);
+
+    // things the language knows
+    if (NUMBER_WORDS[t.v] !== undefined && !this.names.vars.has(t.v)) { this.i++; return { e: 'num', v: NUMBER_WORDS[t.v] }; }
+    if (this.take('true') || this.take('yes')) return { e: 'bool', v: true };
+    if (this.take('false') || this.take('no')) return { e: 'bool', v: false };
+    if (this.take('nothing') || this.take('none') || this.take('null')) return { e: 'null' };
+    if (this.takeAny('an empty list', 'empty list', 'a new list', 'an empty list of', 'nothing in a list')) return { e: 'list', items: [] };
+    // before "the words" below starts a list: "the words in sentence" splits a text
+    if (this.takeAny('the words in', 'the words of', 'the separate words of')) return { e: 'fn', f: 'words', args: [this.operand()] };
+    if (this.takeAny('a list of', 'the list of', 'list of', 'a list with', 'the numbers', 'the words')) {
+      const saved = this.listContext; this.listContext = true;
+      const items = this.items();
+      this.listContext = saved;
+      return { e: 'list', items };
+    }
+    if (this.takeAny('the error message', 'the error', 'what went wrong', 'the problem')) return { e: 'error' };
+    if (this.takeAny('the length of', 'the size of', 'the number of items in', 'the number of things in', 'how many items are in', 'how many things are in',
+      'the number of letters in', 'the count of', 'how long', 'the amount of items in', 'how many are in', 'length of', 'how many letters are in')) return { e: 'fn', f: 'len', args: [this.operand()] };
+    if (this.takeAny('the first item of', 'the first item in', 'the first of', 'the first one in', 'the start of')) return { e: 'item', list: this.operand(), index: { e: 'num', v: 1 } };
+    if (this.takeAny('the last item of', 'the last item in', 'the last of', 'the last one in', 'the end of')) return { e: 'last', list: this.operand() };
+    if (this.take('item') || this.take('the item') || this.take('element')) {
+      const index = this.add();
+      if (!this.take('of') && !this.take('in') && !this.take('from')) throw new Error('item of');
+      return { e: 'item', list: this.operand(), index };
+    }
+    if (this.takeAny('the sum of', 'the total of', 'sum of', 'the total')) { this.take('of'); return { e: 'fn', f: 'sum', args: [this.operand()] }; }
+    if (this.takeAny('the bigger of', 'the larger of', 'the higher of')) { const a = this.add(); this.take('and'); return { e: 'fn', f: 'max2', args: [a, this.add()] }; }
+    if (this.takeAny('the smaller of', 'the lower of')) { const a = this.add(); this.take('and'); return { e: 'fn', f: 'min2', args: [a, this.add()] }; }
+    if (this.takeAny('the biggest', 'the largest', 'the highest', 'the maximum', 'the max', 'the greatest')) { this.takeAny('number', 'item', 'value'); this.takeAny('of', 'in'); return { e: 'fn', f: 'max', args: [this.operand()] }; }
+    if (this.takeAny('the smallest', 'the lowest', 'the minimum', 'the min', 'the least')) { this.takeAny('number', 'item', 'value'); this.takeAny('of', 'in'); return { e: 'fn', f: 'min', args: [this.operand()] }; }
+    if (this.takeAny('the average of', 'the mean of', 'the average', 'average of')) { this.take('of'); return { e: 'fn', f: 'avg', args: [this.operand()] }; }
+    if (this.takeAny('the square root of', 'square root of', 'the root of')) return { e: 'fn', f: 'sqrt', args: [this.operand()] };
+    if (this.takeAny('the absolute value of', 'the size without sign of')) return { e: 'fn', f: 'abs', args: [this.operand()] };
+    if (this.takeAny('the remainder of', 'the remainder when', 'the leftover of')) {
+      const a = this.pow();
+      if (!this.take('divided by') && !this.take('shared between')) throw new Error('remainder');
+      return { e: 'bin', op: '%', a, b: this.pow() };
+    }
+    if (this.take('round')) { const a = this.operand(); if (this.take('to')) { const n = this.unary(); this.takeAny('decimal places', 'decimal place', 'places', 'place', 'digits'); return { e: 'fn', f: 'round', args: [a, n] }; } return { e: 'fn', f: 'round', args: [a] }; }
+    if (this.takeAny('a random whole number', 'a random number', 'a random integer', 'any number', 'a random')) {
+      if (this.takeAny('from', 'between')) { const lo = this.add(); this.takeAny('to', 'and'); return { e: 'fn', f: 'randint', args: [lo, this.add()] }; }
+      if (this.takeAny('item from', 'item in', 'item of', 'choice from', 'one of', 'thing from')) return { e: 'fn', f: 'choice', args: [this.operand()] };
+      return { e: 'fn', f: 'random', args: [] };
+    }
+    if (this.takeAny('a random item from', 'a random item in', 'a random choice from', 'any item from', 'one of these')) return { e: 'fn', f: 'choice', args: [this.operand()] };
+    if (this.takeAny('the words in', 'the words of', 'the separate words of')) return { e: 'fn', f: 'words', args: [this.operand()] };
+    if (this.takeAny('the text in', 'the value of', 'what is typed in', 'what was typed in', 'the text typed in')) {
+      const el = this.nameAt(new Set(this.names.elems.keys()));
+      if (el) return { e: 'elemValue', elem: el, num: this.names.elems.get(el) === 'number' };
+      return { e: 'fn', f: 'str', args: [this.operand()] };
+    }
+    if (this.takeAny('the number in', 'the number typed in')) {
+      const el = this.nameAt(new Set(this.names.elems.keys()));
+      if (el) return { e: 'elemValue', elem: el, num: true };
+      return { e: 'fn', f: 'num', args: [this.operand()] };
+    }
+    if (this.takeAny('the text of', 'the text version of')) return { e: 'fn', f: 'str', args: [this.operand()] };
+    if (this.takeAny('the result of calling', 'the result of', 'the answer from', 'the answer to', 'calling', 'call')) {
+      const name = this.nameAt(new Set(this.names.funcs.keys()));
+      if (!name) throw new Error('unknown function');
+      return { e: 'call', name, args: this.callArgs() };
+    }
+    // a function the program made: "double of 4", "area with 3 and 4", "greet"
+    const f = this.nameAt(new Set(this.names.funcs.keys()));
+    if (f) {
+      if (this.sym('(')) { const args = []; while (!this.sym(')')) { args.push(this.cmp()); this.sym(','); if (this.done()) throw new Error('missing )'); } return { e: 'call', name: f, args }; }
+      return { e: 'call', name: f, args: this.callArgs() };
+    }
+    // "the age of person", "the name of the dog": a part of a record
+    if (t.v === 'the' && this.peek(1)?.t === 'w' && this.peek(2)?.t === 'w' && this.peek(2).v === 'of') {
+      const save = this.i; this.i += 3;
+      const objName = this.nameAt(new Set([...this.names.records.keys(), ...this.names.vars]));
+      if (objName) return { e: 'field', obj: { e: 'var', name: objName }, field: this.toks[save + 1].v };
+      this.i = save;
+    }
+    const v = this.nameAt(new Set([...this.names.vars, ...this.names.lists, ...this.names.records.keys()]));
+    if (v) return { e: 'var', name: v };
+    if (['the', 'a', 'an'].includes(t.v)) { this.i++; return this.primary(); }
+    this.i++;
+    return { e: 'var', name: t.v };
+  }
+
+  // what comes after a function's name: "with 3 and 4", "of 9", "(3, 4)", or nothing
+  callArgs() {
+    if (this.takeAny('with', 'using', 'of', 'on', 'for', 'given', 'giving it')) {
+      const saved = this.listContext; this.listContext = true;
+      const a = this.items(); this.listContext = saved; return a;
+    }
+    return [];
+  }
+
+  // the thing after "the length of", "item 2 of": one value with its own endings, not a whole sum
+  operand() { return this.postfix(this.primary()); }
+
+  // "Hello {name}!" -> ['Hello ', <name>, '!']
+  str(s) {
+    const parts = [];
+    let last = 0;
+    const re = /\{([^{}]+)\}/g;
+    let m;
+    while ((m = re.exec(s))) {
+      if (m.index > last) parts.push(s.slice(last, m.index));
+      const inner = new Expr(m[1], this.strings, this.names);
+      try { const e = inner.full(); if (!inner.done()) throw new Error('x'); parts.push(e); } catch { parts.push(m[0]); }
+      last = m.index + m[0].length;
+    }
+    if (last < s.length) parts.push(s.slice(last));
+    return { e: 'str', parts };
+  }
+}
+
+return {NUMBER_WORDS,key,mask,COLOURS,colourOf,parse};})();
+const lib_emit=(()=>{
+// Writes a MULISA SIMPLE ENGLISH program (the tree from parse.js) as real code: Python, JavaScript, TypeScript, Ruby, PHP, Java, C#,
+// C++, Go and Rust. Every output line remembers the English line it came from, so the page can show them side by side.
+//
+// A construct a language has no plain way to say (a page part in Python, a global counter in Rust) raises Unsupported: the
+// caller then leaves that language to the AI.
+const { analyse, elemOf, isList, isNum }=lib_types;
+
+class Unsupported extends Error {}
+
+// Java and C#: a record's fields as one line of text, quoted like a Python dictionary: {'name': 'Rex', 'age': 3}
+function recordText(fields, name) {
+  const bits = fields.map(([f, t], i) => {
+    const q = t === 'text' ? "'" : '';
+    return `"${i ? ', ' : '{'}'${f}': ${q}" + ${name(f)}${q ? ` + "'"` : ''}`;
+  });
+  return (bits.length ? bits.join(' + ') + ' + "}"' : '"{}"').replace(/" \+ "/g, '');
+}
+
+const P = { or: 1, and: 2, not: 3, cmp: 4, add: 5, mul: 6, pow: 7, neg: 8, call: 9, atom: 10 };
+const snake = k => k.replace(/ /g, '_');
+const camel = k => k.split(' ').map((w, i) => (i ? w[0].toUpperCase() + w.slice(1) : w)).join('');
+const pascal = k => k.split(' ').map(w => w[0].toUpperCase() + w.slice(1)).join('');
+const words = s => new Set(s.split(/\s+/));
+const NO = () => { throw new Unsupported('not in this language'); };
+
+class Base {
+  constructor(prog, info) {
+    this.prog = prog; this.info = info; this.out = []; this.depth = 0; this.imports = new Set(); this.helpers = new Map();
+    this.scope = ''; this.counters = []; this.src = null; this.inFunc = null;
+  }
+  get unit() { return '    '; }
+  line(text, src = this.src) { this.out.push({ text: text === '' ? '' : this.unit.repeat(this.depth) + text, src: text === '' ? null : src }); }
+  blank() { if (this.out.length && this.out.at(-1).text !== '') this.out.push({ text: '', src: null }); }
+  id(k) { let s = this.cased(k); if (/^\d/.test(s)) s = '_' + s; return this.reserved.has(s) ? s + '_' : s; }
+  fid(k) { return this.id(k); }
+  field(k) { return this.id(k); }
+  recType(name) { return pascal(name.replace(/[^a-z0-9 ]/g, '')) || 'Thing'; }
+  st(n) {
+    this.src = n.line;
+    const f = this['s_' + n.k];
+    if (!f) throw new Unsupported(n.k);
+    f.call(this, n);
+  }
+  body(list) { this.depth++; if (!list.length) this.empty(); for (const s of list) this.st(s); this.depth--; }
+  empty() {}
+  ex(e, min = 0) {
+    const f = this['e_' + e.e];
+    if (!f) throw new Unsupported(e.e);
+    const [c, p] = f.call(this, e);
+    return p < min ? `(${c})` : c;
+  }
+  v(name) { return this.info.scopes.get(this.scope)?.get(name) || this.info.scopes.get('').get(name); }
+  isShared(name) { return this.info.sharedGlobals.has(name) && this.info.scopes.get('').get(name) === this.v(name); }
+  counter() {
+    const used = new Set([...(this.info.scopes.get(this.scope)?.keys() || []), ...this.info.scopes.get('').keys()]);
+    const free = ['i', 'j', 'k', 'n', 'm', 'p', 'q'].filter(c => !used.has(c) && !this.counters.includes(c));
+    return free[0] || `i${this.counters.length + 2}`;
+  }
+  idx(e) { return e.e === 'num' && Number.isInteger(e.v) ? String(e.v - 1) : `${this.ex(e, P.add)} - 1`; }
+  q(s) { return JSON.stringify(s); }
+  num(e) { return e.float && Number.isInteger(e.v) ? `${e.v}.0` : String(e.v); }
+  promptText(e) {
+    // "What is your name?" is shown with a space after it, so the answer is not glued to the question
+    if (e.e === 'str' && e.parts.length === 1 && typeof e.parts[0] === 'string' && !/\s$/.test(e.parts[0])) return { ...e, parts: [e.parts[0] + ' '] };
+    return e;
+  }
+  s_comment(n) { this.line(`${this.cmt} ${n.text}`); }
+  s_unknown(n) { this.line(`${this.cmt} TODO: ${n.text}`); }
+  e_bool(e) { return [e.v ? 'true' : 'false', P.atom]; }
+  e_var(e) { return [this.id(e.name), P.atom]; }
+  e_neg(e) { return [`-${this.ex(e.a, P.neg)}`, P.neg]; }
+  e_list(e) { return [`[${e.items.map(x => this.ex(x)).join(', ')}]`, P.atom]; }
+  code() {
+    this.program();
+    return this.out;
+  }
+}
+
+// ---------------------------------------------------------------- Python
+
+class Python extends Base {
+  lang = 'python'; cmt = '#';
+  cased = snake;
+  reserved = words('and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield print input list str int float len sum max min round abs range type id dict set map filter sorted open format next iter object random math time sum True False None');
+  empty() { this.line('pass'); }
+  program() {
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    for (const f of funcs) { this.st(f); this.blank(); this.blank(); }
+    for (const s of main) this.st(s);
+    const head = [...this.imports].sort().map(m => ({ text: `import ${m}`, src: null }));
+    if (head.length) head.push({ text: '', src: null });
+    this.out = [...head, ...this.out];
+    while (this.out.length && this.out.at(-1).text === '') this.out.pop();
+  }
+  s_print(n) { this.line(`print(${n.values.map(x => this.ex(x)).join(', ')})`); }
+  s_assign(n) { this.line(`${this.id(n.name)} = ${this.ex(n.value)}`); }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x}.append(${this.ex(n.value)})`);
+    if (n.text && n.op === '+') return this.line(`${x} += ${this.text(n.value)}`);
+    this.line(`${x} ${n.op}= ${this.ex(n.value)}`);
+  }
+  s_remove(n) { this.line(`${this.id(n.list)}.remove(${this.ex(n.value)})`); }
+  s_sort(n) { this.line(`${this.id(n.list)}.sort(${n.desc ? 'reverse=True' : ''})`); }
+  s_reverse(n) { this.line(`${this.id(n.list)}.reverse()`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) ? `${x}.clear()` : n.vtype === 'text' ? `${x} = ""` : `${x} = 0`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}[${this.q(n.field)}] = ${this.ex(n.value)}`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}[${this.idx(n.index)}] = ${this.ex(n.value)}`); }
+  s_if(n) {
+    n.branches.forEach((b, i) => { this.src = n.line; this.line(`${i ? 'elif' : 'if'} ${this.ex(b.cond)}:`); this.body(b.body); });
+    if (n.other) { this.line('else:', n.line); this.body(n.other); }
+  }
+  s_repeat(n) { this.line(`for _ in range(${this.ex(n.count)}):`); this.body(n.body); }
+  s_range(n) {
+    const a = this.ex(n.from), step = n.step ? this.ex(n.step, P.neg) : null;
+    const end = n.down ? (n.to.e === 'num' ? String(n.to.v - 1) : `${this.ex(n.to, P.add)} - 1`) : (n.to.e === 'num' ? String(n.to.v + 1) : `${this.ex(n.to, P.add)} + 1`);
+    const args = n.down ? `${a}, ${end}, ${step ? `-${step}` : '-1'}` : step ? `${a}, ${end}, ${step}` : `${a}, ${end}`;
+    this.line(`for ${this.id(n.name)} in range(${args}):`); this.body(n.body);
+  }
+  s_each(n) { this.line(`for ${this.id(n.name)} in ${this.ex(n.list)}:`); this.body(n.body); }
+  s_while(n) { this.line(`while ${this.ex(n.cond)}:`); this.body(n.body); }
+  s_forever(n) { this.line('while True:'); this.body(n.body); }
+  s_break() { this.line('break'); }
+  s_continue() { this.line('continue'); }
+  s_func(n) {
+    const f = this.info.funcs.get(n.name);
+    this.scope = n.name;
+    this.line(`def ${this.fid(n.name)}(${n.params.map(p => this.id(p)).join(', ')}):`);
+    this.depth++;
+    if (f.writesGlobals.size) this.line(`global ${[...f.writesGlobals].map(g => this.id(g)).join(', ')}`);
+    this.depth--;
+    this.body(f.writesGlobals.size && !n.body.length ? [] : n.body);
+    this.scope = '';
+  }
+  s_return(n) { this.line(n.value ? `return ${this.ex(n.value)}` : 'return'); }
+  s_call(n) { this.line(this.ex(n.call)); }
+  s_ask(n) {
+    const p = this.ex(this.promptText(n.prompt));
+    this.line(`${this.id(n.name)} = ${n.as === 'int' ? `int(input(${p}))` : n.as === 'float' ? `float(input(${p}))` : `input(${p})`}`);
+  }
+  s_wait(n) { this.imports.add('time'); this.line(`time.sleep(${this.ex(n.seconds)})`); }
+  s_try(n) { this.line('try:'); this.body(n.body); this.line('except Exception as error:', n.line); this.body(n.handler); }
+  s_fail(n) { this.line(`raise Exception(${this.ex(n.message)})`); }
+  text(e) { return e.ty === 'text' ? this.ex(e) : `str(${this.ex(e)})`; }
+  e_num(e) { return [this.num(e), P.atom]; }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')), P.atom];
+    const inner = e.parts.map(p => (typeof p === 'string' ? p.replace(/[{}]/g, c => c + c).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') : `{${this.ex(p)}}`));
+    // a record's part inside an f-string: person['age'] with single quotes, so the f-string's own double quotes stay whole
+    for (let i = 0; i < inner.length; i++) if (typeof e.parts[i] !== 'string') inner[i] = inner[i].replace(/\["([^"'\\]*)"\]/g, "['$1']");
+    if (inner.some((x, i) => typeof e.parts[i] !== 'string' && x.includes('"'))) return [e.parts.map(p => (typeof p === 'string' ? this.q(p) : this.text(p))).join(' + '), P.add];
+    return [`f"${inner.join('')}"`, P.atom];
+  }
+  e_bool(e) { return [e.v ? 'True' : 'False', P.atom]; }
+  e_null() { return ['None', P.atom]; }
+  e_error() { return ['str(error)', P.call]; }
+  e_bin(e) {
+    const p = { '+': P.add, '-': P.add, '*': P.mul, '/': P.mul, '%': P.mul, '**': P.pow }[e.op];
+    if (e.op === '+' && (e.a.ty === 'text' || e.b.ty === 'text')) return [`${this.text(e.a)} + ${this.text(e.b)}`, P.add];
+    if (e.op === '**') return [`${this.ex(e.a, p + 1)} ** ${this.ex(e.b, p)}`, p];
+    return [`${this.ex(e.a, p)} ${e.op} ${this.ex(e.b, p + 1)}`, p];
+  }
+  e_cmp(e) { return [`${this.ex(e.a, P.add)} ${e.op} ${this.ex(e.b, P.add)}`, P.cmp]; }
+  e_logic(e) { const p = e.op === 'or' ? P.or : P.and; return [`${this.ex(e.a, p)} ${e.op} ${this.ex(e.b, p + 1)}`, p]; }
+  e_not(e) { return [`not ${this.ex(e.a, P.not)}`, P.not]; }
+  e_record(e) { return [`{${e.pairs.map(p => `${this.q(p.field)}: ${this.ex(p.value)}`).join(', ')}}`, P.atom]; }
+  e_call(e) { return [`${this.fid(e.name)}(${e.args.map(a => this.ex(a)).join(', ')})`, P.call]; }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}[${this.q(e.field)}]`, P.call]; }
+  e_item(e) { return [`${this.ex(e.list, P.call)}[${this.idx(e.index)}]`, P.call]; }
+  e_last(e) { return [`${this.ex(e.list, P.call)}[-1]`, P.call]; }
+  e_elemValue() { NO(); }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), A = i => this.ex(e.args[i], P.call), t0 = e.args[0]?.ty;
+    switch (e.f) {
+      case 'len': return [`len(${a[0]})`, P.call];
+      case 'sum': case 'max': case 'min': case 'abs': return [`${e.f}(${a[0]})`, P.call];
+      case 'avg': return [`sum(${a[0]}) / len(${a[0]})`, P.mul];
+      case 'sqrt': this.imports.add('math'); return [`math.sqrt(${a[0]})`, P.call];
+      case 'round': return [`round(${a.join(', ')})`, P.call];
+      case 'upper': return [`${A(0)}.upper()`, P.call];
+      case 'lower': return [`${A(0)}.lower()`, P.call];
+      case 'trim': return [`${A(0)}.strip()`, P.call];
+      case 'words': return [`${A(0)}.split()`, P.call];
+      case 'str': return [t0 === 'text' ? a[0] : `str(${a[0]})`, P.call];
+      case 'num': return [`float(${a[0]})`, P.call];
+      case 'int': return [`int(${a[0]})`, P.call];
+      case 'contains': return [`${this.ex(e.args[1], P.add)} in ${this.ex(e.args[0], P.add)}`, P.cmp];
+      case 'starts': return [`${A(0)}.startswith(${a[1]})`, P.call];
+      case 'ends': return [`${A(0)}.endswith(${a[1]})`, P.call];
+      case 'empty': return [`len(${a[0]}) == 0`, P.cmp];
+      case 'even': return [`${this.ex(e.args[0], P.mul)} % 2 == 0`, P.cmp];
+      case 'odd': return [`${this.ex(e.args[0], P.mul)} % 2 == 1`, P.cmp];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)} % ${this.ex(e.args[1], P.mul + 1)} == 0`, P.cmp];
+      case 'between': return [`${this.ex(e.args[1], P.add)} <= ${this.ex(e.args[0], P.add)} <= ${this.ex(e.args[2], P.add)}`, P.cmp];
+      case 'randint': this.imports.add('random'); return [`random.randint(${a[0]}, ${a[1]})`, P.call];
+      case 'random': this.imports.add('random'); return ['random.random()', P.call];
+      case 'choice': this.imports.add('random'); return [`random.choice(${a[0]})`, P.call];
+      case 'max2': return [`max(${a[0]}, ${a[1]})`, P.call];
+      case 'min2': return [`min(${a[0]}, ${a[1]})`, P.call];
+      default: NO();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the brace languages share most of their expressions
+
+class Braces extends Base {
+  semi = ';';
+  open(head) { this.line(`${head} {`); }
+  close(src = null) { this.line('}', src); }
+  blockOf(head, list) { this.open(head); this.body(list); this.close(); }
+  s_if(n) {
+    n.branches.forEach((b, i) => {
+      this.src = n.line;
+      if (i === 0) this.line(`if (${this.ex(b.cond)}) {`); else this.line(`} else if (${this.ex(b.cond)}) {`, n.line);
+      this.body(b.body);
+    });
+    if (n.other) { this.line('} else {', n.line); this.body(n.other); }
+    this.line('}', n.line);
+  }
+  s_while(n) { this.blockOf(`while (${this.ex(n.cond)})`, n.body); }
+  s_forever(n) { this.blockOf('while (true)', n.body); }
+  s_break() { this.line('break;'); }
+  s_continue() { this.line('continue;'); }
+  s_return(n) { this.line(n.value ? `return ${this.ret(n.value)};` : 'return;'); }
+  ret(e) { return this.ex(e); }
+  s_call(n) { this.line(`${this.ex(n.call)};`); }
+  s_comment(n) { this.line(`// ${n.text}`); }
+  s_unknown(n) { this.line(`// TODO: ${n.text}`); }
+  cmt = '//';
+  e_num(e) { return [this.num(e), P.atom]; }
+  e_bin(e) {
+    const p = { '+': P.add, '-': P.add, '*': P.mul, '/': P.mul, '%': P.mul, '**': P.pow }[e.op];
+    if (e.op === '**') return this.pow(e);
+    if (e.op === '/' && e.a.ty === 'int' && e.b.ty === 'int') return this.realDiv(e);
+    if (e.op === '+' && (e.a.ty === 'text' || e.b.ty === 'text')) return this.concat(e);
+    return [`${this.ex(e.a, p)} ${e.op} ${this.ex(e.b, p + 1)}`, p];
+  }
+  realDiv(e) { return [`${this.ex(e.a, P.mul)} / ${this.ex(e.b, P.mul + 1)}`, P.mul]; }
+  concat(e) { return [`${this.ex(e.a, P.add)} + ${this.ex(e.b, P.add + 1)}`, P.add]; }
+  pow(e) { return [`Math.pow(${this.ex(e.a)}, ${this.ex(e.b)})`, P.call]; }
+  e_cmp(e) { return [`${this.ex(e.a, P.add)} ${e.op} ${this.ex(e.b, P.add)}`, P.cmp]; }
+  e_logic(e) { const p = e.op === 'or' ? P.or : P.and; return [`${this.ex(e.a, p)} ${e.op === 'or' ? '||' : '&&'} ${this.ex(e.b, p + 1)}`, p]; }
+  e_not(e) { return [`!${this.ex(e.a, P.neg)}`, P.neg]; }
+  e_item(e) { return [`${this.ex(e.list, P.call)}[${this.idx(e.index)}]`, P.call]; }
+  e_elemValue() { NO(); }
+  between(e) { const a = this.ex(e.args[0], P.add); return [`${a} >= ${this.ex(e.args[1], P.add)} && ${a} <= ${this.ex(e.args[2], P.add)}`, P.and]; }
+  // a for loop that counts: up or down, by one or by a step
+  rangeHead(n, decl) {
+    const i = this.id(n.name), a = this.ex(n.from), b = this.ex(n.to), s = n.step ? this.ex(n.step, P.mul) : null;
+    return n.down ? `for (${decl}${i} = ${a}; ${i} >= ${b}; ${s ? `${i} -= ${s}` : `${i}--`})` : `for (${decl}${i} = ${a}; ${i} <= ${b}; ${s ? `${i} += ${s}` : `${i}++`})`;
+  }
+}
+
+// ---------------------------------------------------------------- JavaScript
+
+class JavaScript extends Braces {
+  lang = 'javascript';
+  cased = camel;
+  reserved = words('break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new return super switch this throw try typeof var void while with yield await enum implements interface package private protected public static null true false undefined NaN Infinity eval arguments prompt alert console Math String Number Array Object JSON parseInt parseFloat sleep');
+  get unit() { return '  '; }
+  program() {
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    const wrap = this.info.mainAsync;
+    if (this.info.uses.has('sleep')) { this.line('const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));', null); this.blank(); }
+    for (const f of funcs) { this.st(f); this.blank(); }
+    if (wrap) { this.line('async function main() {', null); this.depth++; }
+    this.hoist('');
+    for (const s of main) this.st(s);
+    if (wrap) { this.depth--; this.line('}', null); this.blank(); this.line('main();', null); }
+    while (this.out.length && this.out.at(-1).text === '') this.out.pop();
+  }
+  // names first given a value inside an if or a loop are declared at the top, so the code after the block can still use them
+  hoist(scope) {
+    for (const [name, v] of this.info.scopes.get(scope) || []) {
+      if (v.loop || v.param || !v.first || v.depth === 0) continue;
+      if (scope && this.isShared(name)) continue;
+      this.line(this.hoistDecl(name, v.type), v.first.line);
+    }
+  }
+  hoistDecl(name) { return `let ${this.id(name)};`; }
+  decl(n, type) { return n.decl && this.v(n.name)?.depth === 0 ? 'let ' : ''; }
+  s_print(n) { this.line(`console.log(${n.values.map(x => this.ex(x)).join(', ')});`); }
+  s_assign(n) { this.line(`${this.decl(n)}${this.id(n.name)}${this.ann(n.name, n)} = ${this.ex(n.value)};`); }
+  ann() { return ''; }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x}.push(${this.ex(n.value)});`);
+    this.line(`${x} ${n.op}= ${this.ex(n.value)};`);
+  }
+  s_remove(n) { const x = this.id(n.list); this.line(`${x}.splice(${x}.indexOf(${this.ex(n.value)}), 1);`); }
+  s_sort(n) {
+    const x = this.id(n.list), numeric = isNum(elemOf(n.vtype));
+    this.line(numeric ? `${x}.sort((a, b) => ${n.desc ? 'b - a' : 'a - b'});` : n.desc ? `${x}.sort().reverse();` : `${x}.sort();`);
+  }
+  s_reverse(n) { this.line(`${this.id(n.list)}.reverse();`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) ? `${x}.length = 0;` : n.vtype === 'text' ? `${x} = "";` : `${x} = 0;`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}.${this.field(n.field)} = ${this.ex(n.value)};`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}[${this.idx(n.index)}] = ${this.ex(n.value)};`); }
+  s_repeat(n) {
+    const c = this.counter(); this.counters.push(c);
+    this.blockOf(`for (let ${c} = 0; ${c} < ${this.ex(n.count)}; ${c}++)`, n.body);
+    this.counters.pop();
+  }
+  s_range(n) { this.blockOf(this.rangeHead(n, 'let '), n.body); }
+  s_each(n) { this.blockOf(`for (const ${this.id(n.name)} of ${this.ex(n.list)})`, n.body); }
+  s_func(n) {
+    const f = this.info.funcs.get(n.name);
+    this.scope = n.name;
+    this.line(`${f.async ? 'async ' : ''}function ${this.fid(n.name)}(${this.params(n, f)})${this.retAnn(f)} {`);
+    this.depth++; this.hoist(n.name); this.depth--;
+    this.body(n.body);
+    this.line('}');
+    this.scope = '';
+  }
+  params(n) { return n.params.map(p => this.id(p)).join(', '); }
+  retAnn() { return ''; }
+  s_ask(n) {
+    const p = this.ex(this.promptText(n.prompt));
+    const read = this.read(p);
+    this.line(`${this.decl(n)}${this.id(n.name)}${this.ann(n.name, n)} = ${n.as === 'int' ? `parseInt(${read}, 10)` : n.as === 'float' ? `Number(${read})` : read};`);
+  }
+  read(p) { return `prompt(${p})`; }
+  s_wait(n) { this.line(`await sleep(${this.ex(n.seconds, P.mul)} * 1000);`); }
+  s_try(n) { this.line('try {'); this.body(n.body); this.line('} catch (error) {', n.line); this.body(n.handler); this.line('}', n.line); }
+  s_fail(n) { this.line(`throw new Error(${this.ex(n.message)});`); }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')), P.atom];
+    return ['`' + e.parts.map(p => (typeof p === 'string' ? p.replace(/[`\\]/g, '\\$&').replace(/\$\{/g, '\\${') : `\${${this.ex(p)}}`)).join('') + '`', P.atom];
+  }
+  e_null() { return ['null', P.atom]; }
+  e_error() { return ['error.message', P.call]; }
+  pow(e) { return [`${this.ex(e.a, P.pow + 1)} ** ${this.ex(e.b, P.pow)}`, P.pow]; }
+  e_cmp(e) { return [`${this.ex(e.a, P.add)} ${e.op === '==' ? '===' : e.op === '!=' ? '!==' : e.op} ${this.ex(e.b, P.add)}`, P.cmp]; }
+  e_record(e) { return [`{ ${e.pairs.map(p => `${this.field(p.field)}: ${this.ex(p.value)}`).join(', ')} }`, P.atom]; }
+  e_call(e) {
+    const f = this.info.funcs.get(e.name);
+    const c = `${this.fid(e.name)}(${e.args.map(a => this.ex(a)).join(', ')})`;
+    return f?.async ? [`await ${c}`, P.neg] : [c, P.call];
+  }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}.${this.field(e.field)}`, P.call]; }
+  e_last(e) { return [`${this.ex(e.list, P.call)}.at(-1)`, P.call]; }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), A = i => this.ex(e.args[i], P.call);
+    const total = `${A(0)}.reduce((a, b) => a + b, 0)`;
+    switch (e.f) {
+      case 'len': return [`${A(0)}.length`, P.call];
+      case 'sum': return [total, P.call];
+      case 'max': return [`Math.max(...${A(0)})`, P.call];
+      case 'min': return [`Math.min(...${A(0)})`, P.call];
+      case 'avg': return [`${total} / ${A(0)}.length`, P.mul];
+      case 'sqrt': return [`Math.sqrt(${a[0]})`, P.call];
+      case 'abs': return [`Math.abs(${a[0]})`, P.call];
+      case 'round': return a.length > 1 ? [`Number(${A(0)}.toFixed(${a[1]}))`, P.call] : [`Math.round(${a[0]})`, P.call];
+      case 'upper': return [`${A(0)}.toUpperCase()`, P.call];
+      case 'lower': return [`${A(0)}.toLowerCase()`, P.call];
+      case 'trim': return [`${A(0)}.trim()`, P.call];
+      case 'words': return [`${A(0)}.trim().split(/\\s+/)`, P.call];
+      case 'str': return [e.args[0].ty === 'text' ? a[0] : `String(${a[0]})`, P.call];
+      case 'num': return [`Number(${a[0]})`, P.call];
+      case 'int': return [e.args[0].ty === 'text' ? `parseInt(${a[0]}, 10)` : `Math.trunc(${a[0]})`, P.call];
+      case 'contains': return [`${A(0)}.includes(${a[1]})`, P.call];
+      case 'starts': return [`${A(0)}.startsWith(${a[1]})`, P.call];
+      case 'ends': return [`${A(0)}.endsWith(${a[1]})`, P.call];
+      case 'empty': return [`${A(0)}.length === 0`, P.cmp];
+      case 'even': return [`${this.ex(e.args[0], P.mul)} % 2 === 0`, P.cmp];
+      case 'odd': return [`${this.ex(e.args[0], P.mul)} % 2 !== 0`, P.cmp];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)} % ${this.ex(e.args[1], P.mul + 1)} === 0`, P.cmp];
+      case 'between': return this.between(e);
+      case 'randint': return [`Math.floor(Math.random() * (${this.ex(e.args[1], P.add)} - ${this.ex(e.args[0], P.add + 1)} + 1)) + ${this.ex(e.args[0], P.add + 1)}`, P.add];
+      case 'random': return ['Math.random()', P.call];
+      case 'choice': return [`${A(0)}[Math.floor(Math.random() * ${A(0)}.length)]`, P.call];
+      case 'max2': return [`Math.max(${a[0]}, ${a[1]})`, P.call];
+      case 'min2': return [`Math.min(${a[0]}, ${a[1]})`, P.call];
+      default: NO();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- TypeScript: JavaScript with the types written down
+
+class TypeScript extends JavaScript {
+  lang = 'typescript';
+  T(t) {
+    if (t === 'int' || t === 'float') return 'number';
+    if (t === 'text') return 'string';
+    if (t === 'bool') return 'boolean';
+    if (t === 'void') return 'void';
+    if (isList(t)) return `${this.T(elemOf(t))}[]`;
+    if (t && t.startsWith('rec:')) return this.recType(t.slice(4));
+    return 'any';
+  }
+  program() {
+    for (const [name, fields] of this.info.records) {
+      this.line(`interface ${this.recType(name)} {`, null);
+      for (const [f, t] of fields) this.line(`  ${this.field(f)}: ${this.T(t)};`, null);
+      this.line('}', null); this.blank();
+    }
+    super.program();
+  }
+  hoistDecl(name, type) { return `let ${this.id(name)}: ${this.T(type)} = ${this.zero(type)};`; }
+  zero(t) { return t === 'int' || t === 'float' ? '0' : t === 'text' ? '""' : t === 'bool' ? 'false' : isList(t) ? '[]' : 'null as any'; }
+  ann(name, n) { return n.decl && this.v(name)?.depth === 0 && /^list:any$|^null$/.test(this.v(name).type) === false ? `: ${this.T(this.v(name).type)}` : ''; }
+  params(n, f) { return n.params.map((p, i) => `${this.id(p)}: ${this.T(f.params[i].type)}`).join(', '); }
+  retAnn(f) { const r = f.ret || 'void'; return `: ${f.async ? `Promise<${this.T(r)}>` : this.T(r)}`; }
+  read(p) { return `(prompt(${p}) ?? "")`; }
+}
+
+// ---------------------------------------------------------------- Ruby
+
+class Ruby extends Base {
+  lang = 'ruby'; cmt = '#';
+  cased = snake;
+  reserved = words('alias and begin break case class def defined do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield puts print gets rand sleep loop');
+  get unit() { return '  '; }
+  id(k) { const s = super.id(k); return this.isShared(k) ? '$' + s : s; }
+  program() {
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    for (const f of funcs) { this.st(f); this.blank(); }
+    for (const s of main) this.st(s);
+    while (this.out.length && this.out.at(-1).text === '') this.out.pop();
+  }
+  end() { this.line('end', null); }
+  s_print(n) {
+    if (n.values.length === 1 && isList(n.values[0].ty)) return this.line(`p ${this.ex(n.values[0])}`);
+    this.line(n.values.length > 1 ? `puts [${n.values.map(x => this.ex(x)).join(', ')}].join(" ")` : n.values.length ? `puts ${this.ex(n.values[0])}` : 'puts');
+  }
+  s_assign(n) { this.line(`${this.id(n.name)} = ${this.ex(n.value)}`); }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x} << ${this.ex(n.value)}`);
+    if (n.text && n.op === '+') return this.line(`${x} += ${this.text(n.value)}`);
+    if (n.op === '/' && n.vtype !== 'float') return this.line(`${x} = ${x}.to_f / ${this.ex(n.value, P.mul + 1)}`);
+    this.line(`${x} ${n.op}= ${this.ex(n.value)}`);
+  }
+  s_remove(n) { const x = this.id(n.list); this.line(`${x}.delete_at(${x}.index(${this.ex(n.value)}))`); }
+  s_sort(n) { const x = this.id(n.list); this.line(n.desc ? `${x}.sort!.reverse!` : `${x}.sort!`); }
+  s_reverse(n) { this.line(`${this.id(n.list)}.reverse!`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) ? `${x}.clear` : n.vtype === 'text' ? `${x} = ""` : `${x} = 0`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}[:${this.field(n.field)}] = ${this.ex(n.value)}`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}[${this.idx(n.index)}] = ${this.ex(n.value)}`); }
+  s_if(n) {
+    n.branches.forEach((b, i) => { this.src = n.line; this.line(`${i ? 'elsif' : 'if'} ${this.ex(b.cond)}`); this.body(b.body); });
+    if (n.other) { this.line('else', n.line); this.body(n.other); }
+    this.end();
+  }
+  s_repeat(n) { this.line(`${this.ex(n.count, P.call)}.times do`); this.body(n.body); this.end(); }
+  s_range(n) {
+    const a = this.ex(n.from, P.call), b = this.ex(n.to), i = this.id(n.name);
+    if (n.down) this.line(n.step ? `${a}.step(${b}, -${this.ex(n.step, P.neg)}) do |${i}|` : `${a}.downto(${b}) do |${i}|`);
+    else this.line(n.step ? `${a}.step(${b}, ${this.ex(n.step)}) do |${i}|` : `(${this.ex(n.from)}..${b}).each do |${i}|`);
+    this.body(n.body); this.end();
+  }
+  s_each(n) { this.line(`${this.ex(n.list, P.call)}.each do |${this.id(n.name)}|`); this.body(n.body); this.end(); }
+  s_while(n) { this.line(`while ${this.ex(n.cond)}`); this.body(n.body); this.end(); }
+  s_forever(n) { this.line('loop do'); this.body(n.body); this.end(); }
+  s_break() { this.line('break'); }
+  s_continue() { this.line('next'); }
+  s_func(n) {
+    this.scope = n.name;
+    this.line(`def ${this.fid(n.name)}${n.params.length ? `(${n.params.map(p => this.id(p)).join(', ')})` : ''}`);
+    this.body(n.body); this.end();
+    this.scope = '';
+  }
+  s_return(n) { this.line(n.value ? `return ${this.ex(n.value)}` : 'return'); }
+  s_call(n) { this.line(this.ex(n.call)); }
+  s_ask(n) {
+    this.line(`print ${this.ex(this.promptText(n.prompt))}`);
+    this.line(`${this.id(n.name)} = gets.chomp${n.as === 'int' ? '.to_i' : n.as === 'float' ? '.to_f' : ''}`);
+  }
+  s_wait(n) { this.line(`sleep(${this.ex(n.seconds)})`); }
+  s_try(n) { this.line('begin'); this.body(n.body); this.line('rescue => error', n.line); this.body(n.handler); this.end(); }
+  s_fail(n) { this.line(`raise ${this.ex(n.message)}`); }
+  text(e) { return e.ty === 'text' ? this.ex(e, P.add) : `${this.ex(e, P.call)}.to_s`; }
+  e_num(e) { return [this.num(e), P.atom]; }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')), P.atom];
+    return [`"${e.parts.map(p => (typeof p === 'string' ? JSON.stringify(p).slice(1, -1).replace(/#\{/g, '\\#{') : `#{${this.ex(p)}}`)).join('')}"`, P.atom];
+  }
+  e_null() { return ['nil', P.atom]; }
+  e_error() { return ['error.message', P.call]; }
+  e_bin(e) {
+    const p = { '+': P.add, '-': P.add, '*': P.mul, '/': P.mul, '%': P.mul, '**': P.pow }[e.op];
+    if (e.op === '+' && (e.a.ty === 'text' || e.b.ty === 'text')) return [`${this.text(e.a)} + ${this.text(e.b)}`, P.add];
+    if (e.op === '/' && e.a.ty === 'int' && e.b.ty === 'int') return [`${this.ex(e.a, P.call)}.to_f / ${this.ex(e.b, P.mul + 1)}`, P.mul];
+    if (e.op === '**') return [`${this.ex(e.a, p + 1)} ** ${this.ex(e.b, p)}`, p];
+    return [`${this.ex(e.a, p)} ${e.op} ${this.ex(e.b, p + 1)}`, p];
+  }
+  e_cmp(e) { return [`${this.ex(e.a, P.add)} ${e.op} ${this.ex(e.b, P.add)}`, P.cmp]; }
+  e_logic(e) { const p = e.op === 'or' ? P.or : P.and; return [`${this.ex(e.a, p)} ${e.op === 'or' ? '||' : '&&'} ${this.ex(e.b, p + 1)}`, p]; }
+  e_not(e) { return [`!${this.ex(e.a, P.neg)}`, P.neg]; }
+  e_record(e) { return [`{ ${e.pairs.map(p => `${this.field(p.field)}: ${this.ex(p.value)}`).join(', ')} }`, P.atom]; }
+  e_call(e) { return [`${this.fid(e.name)}(${e.args.map(a => this.ex(a)).join(', ')})`, P.call]; }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}[:${this.field(e.field)}]`, P.call]; }
+  e_item(e) { return [`${this.ex(e.list, P.call)}[${this.idx(e.index)}]`, P.call]; }
+  e_last(e) { return [`${this.ex(e.list, P.call)}.last`, P.call]; }
+  e_elemValue() { NO(); }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), A = i => this.ex(e.args[i], P.call);
+    switch (e.f) {
+      case 'len': return [`${A(0)}.length`, P.call];
+      case 'sum': return [`${A(0)}.sum`, P.call];
+      case 'max': return [`${A(0)}.max`, P.call];
+      case 'min': return [`${A(0)}.min`, P.call];
+      case 'avg': return [`${A(0)}.sum.to_f / ${A(0)}.length`, P.mul];
+      case 'sqrt': return [`Math.sqrt(${a[0]})`, P.call];
+      case 'abs': return [`${A(0)}.abs`, P.call];
+      case 'round': return [a.length > 1 ? `${A(0)}.round(${a[1]})` : `${A(0)}.round`, P.call];
+      case 'upper': return [`${A(0)}.upcase`, P.call];
+      case 'lower': return [`${A(0)}.downcase`, P.call];
+      case 'trim': return [`${A(0)}.strip`, P.call];
+      case 'words': return [`${A(0)}.split`, P.call];
+      case 'str': return [`${A(0)}.to_s`, P.call];
+      case 'num': return [`${A(0)}.to_f`, P.call];
+      case 'int': return [`${A(0)}.to_i`, P.call];
+      case 'contains': return [`${A(0)}.include?(${a[1]})`, P.call];
+      case 'starts': return [`${A(0)}.start_with?(${a[1]})`, P.call];
+      case 'ends': return [`${A(0)}.end_with?(${a[1]})`, P.call];
+      case 'empty': return [`${A(0)}.empty?`, P.call];
+      case 'even': return [`${A(0)}.even?`, P.call];
+      case 'odd': return [`${A(0)}.odd?`, P.call];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)} % ${this.ex(e.args[1], P.mul + 1)} == 0`, P.cmp];
+      case 'between': return [`${A(0)}.between?(${a[1]}, ${a[2]})`, P.call];
+      case 'randint': return [`rand(${a[0]}..${a[1]})`, P.call];
+      case 'random': return ['rand', P.call];
+      case 'choice': return [`${A(0)}.sample`, P.call];
+      case 'max2': return [`[${a[0]}, ${a[1]}].max`, P.call];
+      case 'min2': return [`[${a[0]}, ${a[1]}].min`, P.call];
+      default: NO();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- PHP
+
+class PHP extends Braces {
+  lang = 'php';
+  cased = camel;
+  reserved = new Set();
+  id(k) { let s = camel(k); if (/^\d/.test(s)) s = '_' + s; return '$' + (s === 'this' ? 'this_' : s); }
+  fid(k) { const s = camel(k); return ['list', 'echo', 'print', 'array', 'function', 'empty', 'isset', 'count', 'sort', 'max', 'min', 'round', 'abs', 'sqrt', 'rand', 'sleep'].includes(s) ? s + 'It' : s; }
+  program() {
+    this.line('<?php', null); this.blank();
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    for (const f of funcs) { this.st(f); this.blank(); }
+    for (const s of main) this.st(s);
+    while (this.out.length && this.out.at(-1).text === '') this.out.pop();
+  }
+  s_print(n) {
+    if (n.values.length === 1 && isList(n.values[0].ty)) return this.line(`echo "[" . implode(", ", ${this.ex(n.values[0])}) . "]\\n";`);
+    this.line(`echo ${n.values.length ? n.values.map(x => this.ex(x, P.add + 1)).join(' . " " . ') + ' . "\\n"' : '"\\n"'};`);
+  }
+  s_assign(n) { this.line(`${this.id(n.name)} = ${this.ex(n.value)};`); }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x}[] = ${this.ex(n.value)};`);
+    if (n.text && n.op === '+') return this.line(`${x} .= ${this.ex(n.value)};`);
+    this.line(`${x} ${n.op}= ${this.ex(n.value)};`);
+  }
+  s_remove(n) { const x = this.id(n.list); this.line(`array_splice(${x}, array_search(${this.ex(n.value)}, ${x}), 1);`); }
+  s_sort(n) { this.line(`${n.desc ? 'rsort' : 'sort'}(${this.id(n.list)});`); }
+  s_reverse(n) { const x = this.id(n.list); this.line(`${x} = array_reverse(${x});`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) ? `${x} = [];` : n.vtype === 'text' ? `${x} = "";` : `${x} = 0;`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}[${this.q(n.field)}] = ${this.ex(n.value)};`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}[${this.idx(n.index)}] = ${this.ex(n.value)};`); }
+  s_repeat(n) { const c = '$' + this.counter(); this.counters.push(c.slice(1)); this.blockOf(`for (${c} = 0; ${c} < ${this.ex(n.count)}; ${c}++)`, n.body); this.counters.pop(); }
+  s_range(n) { this.blockOf(this.rangeHead(n, ''), n.body); }
+  s_each(n) { this.blockOf(`foreach (${this.ex(n.list)} as ${this.id(n.name)})`, n.body); }
+  s_func(n) {
+    const f = this.info.funcs.get(n.name);
+    this.scope = n.name;
+    this.line(`function ${this.fid(n.name)}(${n.params.map(p => this.id(p)).join(', ')}) {`);
+    this.depth++;
+    if (f.globals.size) this.line(`global ${[...f.globals].map(g => this.id(g)).join(', ')};`);
+    this.depth--;
+    this.body(n.body);
+    this.line('}');
+    this.scope = '';
+  }
+  s_ask(n) {
+    const read = `readline(${this.ex(this.promptText(n.prompt))})`;
+    this.line(`${this.id(n.name)} = ${n.as === 'int' ? `(int) ${read}` : n.as === 'float' ? `(float) ${read}` : read};`);
+  }
+  s_wait(n) { this.line(`usleep((int) (${this.ex(n.seconds, P.mul)} * 1000000));`); }
+  s_try(n) { this.line('try {'); this.body(n.body); this.line('} catch (Exception $error) {', n.line); this.body(n.handler); this.line('}', n.line); }
+  s_fail(n) { this.line(`throw new Exception(${this.ex(n.message)});`); }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')).replace(/\$/g, '\\$'), P.atom];
+    return [e.parts.map(p => (typeof p === 'string' ? this.q(p).replace(/\$/g, '\\$') : this.ex(p, P.add + 1))).join(' . '), P.add];
+  }
+  e_null() { return ['null', P.atom]; }
+  e_error() { return ['$error->getMessage()', P.call]; }
+  concat(e) { return [`${this.ex(e.a, P.add)} . ${this.ex(e.b, P.add + 1)}`, P.add]; }
+  pow(e) { return [`${this.ex(e.a, P.pow + 1)} ** ${this.ex(e.b, P.pow)}`, P.pow]; }
+  e_record(e) { return [`[${e.pairs.map(p => `${this.q(p.field)} => ${this.ex(p.value)}`).join(', ')}]`, P.atom]; }
+  e_call(e) { return [`${this.fid(e.name)}(${e.args.map(a => this.ex(a)).join(', ')})`, P.call]; }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}[${this.q(e.field)}]`, P.call]; }
+  e_last(e) { return [`end(${this.ex(e.list)})`, P.call]; }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), t0 = e.args[0]?.ty;
+    switch (e.f) {
+      case 'len': return [t0 === 'text' ? `strlen(${a[0]})` : `count(${a[0]})`, P.call];
+      case 'sum': return [`array_sum(${a[0]})`, P.call];
+      case 'max': case 'min': case 'sqrt': case 'abs': return [`${e.f}(${a[0]})`, P.call];
+      case 'avg': return [`array_sum(${a[0]}) / count(${a[0]})`, P.mul];
+      case 'round': return [a.length > 1 ? `round(${a[0]}, ${a[1]})` : `(int) round(${a[0]})`, a.length > 1 ? P.call : P.neg];
+      case 'upper': return [`strtoupper(${a[0]})`, P.call];
+      case 'lower': return [`strtolower(${a[0]})`, P.call];
+      case 'trim': return [`trim(${a[0]})`, P.call];
+      case 'words': return [`preg_split('/\\s+/', trim(${a[0]}))`, P.call];
+      case 'str': return [`strval(${a[0]})`, P.call];
+      case 'num': return [`floatval(${a[0]})`, P.call];
+      case 'int': return [`intval(${a[0]})`, P.call];
+      case 'contains': return [t0 === 'text' ? `str_contains(${a[0]}, ${a[1]})` : `in_array(${a[1]}, ${a[0]})`, P.call];
+      case 'starts': return [`str_starts_with(${a[0]}, ${a[1]})`, P.call];
+      case 'ends': return [`str_ends_with(${a[0]}, ${a[1]})`, P.call];
+      case 'empty': return [t0 === 'text' ? `${a[0]} === ""` : `count(${a[0]}) === 0`, P.cmp];
+      case 'even': return [`${this.ex(e.args[0], P.mul)} % 2 == 0`, P.cmp];
+      case 'odd': return [`${this.ex(e.args[0], P.mul)} % 2 != 0`, P.cmp];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)} % ${this.ex(e.args[1], P.mul + 1)} == 0`, P.cmp];
+      case 'between': return this.between(e);
+      case 'randint': return [`rand(${a[0]}, ${a[1]})`, P.call];
+      case 'random': return ['mt_rand() / mt_getrandmax()', P.mul];
+      case 'choice': return [`${a[0]}[array_rand(${a[0]})]`, P.call];
+      case 'max2': return [`max(${a[0]}, ${a[1]})`, P.call];
+      case 'min2': return [`min(${a[0]}, ${a[1]})`, P.call];
+      default: NO();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- typed languages: every name is declared with its type
+
+class Typed extends Braces {
+  hoistAll(scope) {
+    for (const [name, v] of this.info.scopes.get(scope) || []) {
+      if (v.loop || v.param || !v.first || v.depth === 0) continue;
+      if (this.isShared(name)) continue;
+      this.line(`${this.declare(name, v.type, this.zero(v.type))}`, v.first.line);
+    }
+  }
+  needsDecl(n) { return n.decl && this.v(n.name)?.depth === 0 && !this.isShared(n.name); }
+  typeOrNo(t) { if (!t || t === 'any' || t === 'null' || t === 'list:any') throw new Unsupported(`unknown type for ${t}`); return this.T(t); }
+  s_assign(n) {
+    const t = this.v(n.name)?.type;
+    const val = this.conv(n.value, t);
+    if (this.needsDecl(n)) this.line(this.declare(n.name, t, val));
+    else this.line(`${this.id(n.name)} = ${val};`);
+  }
+  // a whole number used where a decimal is wanted (Go and Rust ask for this to be written out)
+  conv(e, want) { return this.ex(e); }
+  s_ask(n) {
+    this.askLines(n, this.ex(this.promptText(n.prompt)));
+  }
+  s_repeat(n) {
+    const c = this.counter(); this.counters.push(c);
+    this.blockOf(this.repeatHead(c, this.ex(n.count)), n.body);
+    this.counters.pop();
+  }
+  s_range(n) { this.blockOf(this.rangeHead(n, `${this.T(this.v(n.name)?.type || 'int')} `), n.body); }
+  realDiv(e) { return [`(double) ${this.ex(e.a, P.neg)} / ${this.ex(e.b, P.mul + 1)}`, P.mul]; }
+  powType(e, code) { return e.ty === 'int' ? [`(int) ${code}`, P.neg] : [code, P.call]; }
+}
+
+// ---------------------------------------------------------------- Java
+
+class Java extends Typed {
+  lang = 'java';
+  cased = camel;
+  reserved = words('abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null var record yield input random');
+  T(t) {
+    if (t === 'int') return 'int'; if (t === 'float') return 'double'; if (t === 'text') return 'String'; if (t === 'bool') return 'boolean'; if (t === 'void') return 'void';
+    if (isList(t)) return `ArrayList<${this.box(elemOf(t))}>`;
+    if (t && t.startsWith('rec:')) return this.recType(t.slice(4));
+    return 'Object';
+  }
+  box(t) { return { int: 'Integer', float: 'Double', bool: 'Boolean', text: 'String' }[t] || this.T(t); }
+  zero(t) { return t === 'int' ? '0' : t === 'float' ? '0.0' : t === 'text' ? '""' : t === 'bool' ? 'false' : isList(t) ? 'new ArrayList<>()' : 'null'; }
+  declare(name, t, val) { return `${this.typeOrNo(t)} ${this.id(name)} = ${val};`; }
+  program() {
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    this.depth = 1;
+    const fields = [];
+    for (const name of this.info.sharedGlobals) { const v = this.info.scopes.get('').get(name); fields.push(`static ${this.typeOrNo(v.type)} ${this.id(name)} = ${this.zero(v.type)};`); }
+    const bodyStart = this.out.length;
+    for (const [name, fs] of this.info.records) {
+      this.line(`static class ${this.recType(name)} {`, null); this.depth++;
+      const init = [...fs].filter(([f]) => true);
+      for (const [f, t] of init) this.line(`${this.typeOrNo(t)} ${this.field(f)};`, null);
+      this.line(`${this.recType(name)}(${init.map(([f, t]) => `${this.T(t)} ${this.field(f)}`).join(', ')}) {`, null); this.depth++;
+      for (const [f] of init) this.line(`this.${this.field(f)} = ${this.field(f)};`, null);
+      this.depth--; this.line('}', null);
+      // printed the way Python prints a dictionary, so "say pet" shows what is in it
+      this.line('public String toString() {', null); this.depth++;
+      this.line(`return ${recordText(init, f => this.field(f))};`, null);
+      this.depth--; this.line('}', null);
+      this.depth--; this.line('}', null); this.blank();
+    }
+    for (const f of funcs) { this.st(f); this.blank(); }
+    this.line(`public static void main(String[] args)${this.info.mainThrows || this.info.uses.has('sleep') ? ' throws Exception' : ''} {`, null);
+    this.depth++; this.hoistAll('');
+    for (const s of main) this.st(s);
+    this.depth--; this.line('}', null);
+    this.depth = 0;
+    const head = [];
+    const imp = [...this.imports].sort();
+    if (imp.length) { for (const i of imp) head.push(`import ${i};`); head.push(''); }
+    head.push('public class Main {');
+    const extra = [];
+    if (this.helpers.has('scanner')) extra.push('    static Scanner input = new Scanner(System.in);');
+    if (this.helpers.has('random')) extra.push('    static Random random = new Random();');
+    for (const f of fields) extra.push('    ' + f);
+    if (extra.length) extra.push('');
+    this.out = [...head.map(text => ({ text, src: null })), ...extra.map(text => ({ text, src: null })), ...this.out.slice(0, bodyStart), ...this.out.slice(bodyStart), { text: '}', src: null }];
+  }
+  s_print(n) {
+    const parts = n.values.map(x => this.ex(x, n.values.length > 1 ? P.add + 1 : 0));
+    this.line(`System.out.println(${parts.length > 1 ? parts.join(' + " " + ') : parts[0] || ''});`);
+  }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x}.add(${this.conv(n.value, n.elem)});`);
+    this.line(`${x} ${n.op}= ${this.ex(n.value)};`);
+  }
+  s_remove(n) {
+    const t = elemOf(n.vtype), v = this.ex(n.value);
+    this.line(`${this.id(n.list)}.remove(${t === 'int' ? `Integer.valueOf(${v})` : t === 'float' ? `Double.valueOf(${v})` : v});`);
+  }
+  s_sort(n) { this.imports.add('java.util.Collections'); this.line(n.desc ? `${this.id(n.list)}.sort(Collections.reverseOrder());` : `Collections.sort(${this.id(n.list)});`); }
+  s_reverse(n) { this.imports.add('java.util.Collections'); this.line(`Collections.reverse(${this.id(n.list)});`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) ? `${x}.clear();` : n.vtype === 'text' ? `${x} = "";` : `${x} = 0;`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}.${this.field(n.field)} = ${this.ex(n.value)};`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}.set(${this.idx(n.index)}, ${this.ex(n.value)});`); }
+  repeatHead(c, count) { return `for (int ${c} = 0; ${c} < ${count}; ${c}++)`; }
+  s_each(n) { this.blockOf(`for (${this.box(elemOf(n.ltype))} ${this.id(n.name)} : ${this.ex(n.list)})`, n.body); }
+  s_func(n) {
+    const f = this.info.funcs.get(n.name);
+    this.scope = n.name;
+    this.line(`static ${this.T(f.ret || 'void')} ${this.fid(n.name)}(${n.params.map((p, i) => `${this.typeOrNo(f.params[i].type)} ${this.id(p)}`).join(', ')})${f.throws || f.async ? ' throws Exception' : ''} {`);
+    this.depth++; this.hoistAll(n.name); this.depth--;
+    this.body(n.body); this.line('}');
+    this.scope = '';
+  }
+  askLines(n, p) {
+    this.imports.add('java.util.Scanner'); this.helpers.set('scanner', true);
+    this.line(`System.out.print(${p});`);
+    const read = n.as === 'int' ? 'Integer.parseInt(input.nextLine().trim())' : n.as === 'float' ? 'Double.parseDouble(input.nextLine().trim())' : 'input.nextLine()';
+    if (this.needsDecl(n)) this.line(this.declare(n.name, this.v(n.name).type, read)); else this.line(`${this.id(n.name)} = ${read};`);
+  }
+  s_wait(n) { this.line(`Thread.sleep((long) (${this.ex(n.seconds, P.mul)} * 1000));`); }
+  s_try(n) { this.line('try {'); this.body(n.body); this.line('} catch (Exception error) {', n.line); this.body(n.handler); this.line('}', n.line); }
+  s_fail(n) { this.line(`throw new Exception(${this.ex(n.message)});`); }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')), P.atom];
+    const parts = e.parts.map(p => (typeof p === 'string' ? this.q(p) : this.ex(p, P.add + 1)));
+    if (typeof e.parts[0] !== 'string' && (e.parts.length === 1 || typeof e.parts[1] !== 'string')) parts.unshift('""');
+    return [parts.join(' + '), P.add];
+  }
+  e_null() { return ['null', P.atom]; }
+  e_error() { return ['error.getMessage()', P.call]; }
+  pow(e) { return this.powType(e, `Math.pow(${this.ex(e.a)}, ${this.ex(e.b)})`); }
+  concat(e) {
+    const a = this.ex(e.a, P.add), b = this.ex(e.b, P.add + 1);
+    return [e.a.ty !== 'text' && e.a.e !== 'str' ? `String.valueOf(${this.ex(e.a)}) + ${b}` : `${a} + ${b}`, P.add];
+  }
+  e_cmp(e) {
+    if (e.a.ty === 'text' && (e.op === '==' || e.op === '!=')) return [`${e.op === '!=' ? '!' : ''}${this.ex(e.a, P.call)}.equals(${this.ex(e.b)})`, e.op === '!=' ? P.neg : P.call];
+    return super.e_cmp(e);
+  }
+  // a whole number going into a list of decimals has to be written as one: List.of(12.5, 8) is not a List<Double>
+  conv(e, want) { return want === 'float' && e.ty === 'int' ? (e.e === 'num' ? `${e.v}.0` : `(double) ${this.ex(e, P.neg)}`) : this.ex(e); }
+  e_list(e) {
+    if (!e.items.length) return ['new ArrayList<>()', P.call];
+    this.imports.add('java.util.List');
+    const el = elemOf(e.ty);
+    return [`new ArrayList<>(List.of(${e.items.map(x => this.conv(x, el)).join(', ')}))`, P.call];
+  }
+  e_record(e) {
+    const fs = [...this.info.records.get(e.name).keys()];
+    const given = new Map(e.pairs.map(p => [p.field, p.value]));
+    return [`new ${this.recType(e.name)}(${fs.map(f => (given.has(f) ? this.ex(given.get(f)) : this.zero(this.info.records.get(e.name).get(f)))).join(', ')})`, P.call];
+  }
+  e_call(e) { return [`${this.fid(e.name)}(${e.args.map(a => this.ex(a)).join(', ')})`, P.call]; }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}.${this.field(e.field)}`, P.call]; }
+  e_item(e) { return [`${this.ex(e.list, P.call)}.get(${this.idx(e.index)})`, P.call]; }
+  e_last(e) { const l = this.ex(e.list, P.call); return [`${l}.get(${l}.size() - 1)`, P.call]; }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), A = i => this.ex(e.args[i], P.call), t0 = e.args[0]?.ty, el = elemOf(t0);
+    const stream = `${A(0)}.stream().${el === 'int' ? 'mapToInt(Integer::intValue)' : 'mapToDouble(Double::doubleValue)'}`;
+    switch (e.f) {
+      case 'len': return [t0 === 'text' ? `${A(0)}.length()` : `${A(0)}.size()`, P.call];
+      case 'sum': return [`${stream}.sum()`, P.call];
+      case 'max': this.imports.add('java.util.Collections'); return [`Collections.max(${a[0]})`, P.call];
+      case 'min': this.imports.add('java.util.Collections'); return [`Collections.min(${a[0]})`, P.call];
+      case 'avg': return [`${stream}.average().orElse(0)`, P.call];
+      case 'sqrt': return [`Math.sqrt(${a[0]})`, P.call];
+      case 'abs': return [`Math.abs(${a[0]})`, P.call];
+      case 'round': return a.length > 1 ? [`Math.round(${this.ex(e.args[0], P.mul)} * Math.pow(10, ${a[1]})) / Math.pow(10, ${a[1]})`, P.mul] : [`(int) Math.round(${a[0]})`, P.neg];
+      case 'upper': return [`${A(0)}.toUpperCase()`, P.call];
+      case 'lower': return [`${A(0)}.toLowerCase()`, P.call];
+      case 'trim': return [`${A(0)}.trim()`, P.call];
+      case 'words': this.imports.add('java.util.Arrays'); return [`new ArrayList<>(Arrays.asList(${A(0)}.trim().split("\\\\s+")))`, P.call];
+      case 'str': return [t0 === 'text' ? a[0] : `String.valueOf(${a[0]})`, P.call];
+      case 'num': return [t0 === 'text' ? `Double.parseDouble(${a[0]})` : `(double) ${this.ex(e.args[0], P.neg)}`, P.call];
+      case 'int': return [t0 === 'text' ? `Integer.parseInt(${A(0)}.trim())` : `(int) ${this.ex(e.args[0], P.neg)}`, P.neg];
+      case 'contains': return [`${A(0)}.contains(${a[1]})`, P.call];
+      case 'starts': return [`${A(0)}.startsWith(${a[1]})`, P.call];
+      case 'ends': return [`${A(0)}.endsWith(${a[1]})`, P.call];
+      case 'empty': return [`${A(0)}.isEmpty()`, P.call];
+      case 'even': return [`${this.ex(e.args[0], P.mul)} % 2 == 0`, P.cmp];
+      case 'odd': return [`${this.ex(e.args[0], P.mul)} % 2 != 0`, P.cmp];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)} % ${this.ex(e.args[1], P.mul + 1)} == 0`, P.cmp];
+      case 'between': return this.between(e);
+      case 'randint': this.imports.add('java.util.Random'); this.helpers.set('random', true); return [`random.nextInt(${this.ex(e.args[1], P.add)} - ${this.ex(e.args[0], P.add + 1)} + 1) + ${this.ex(e.args[0], P.add + 1)}`, P.add];
+      case 'random': return ['Math.random()', P.call];
+      case 'choice': this.imports.add('java.util.Random'); this.helpers.set('random', true); return [`${A(0)}.get(random.nextInt(${A(0)}.size()))`, P.call];
+      case 'max2': return [`Math.max(${a[0]}, ${a[1]})`, P.call];
+      case 'min2': return [`Math.min(${a[0]}, ${a[1]})`, P.call];
+      default: NO();
+    }
+  }
+  code() { this.imports.add('java.util.ArrayList'); return super.code(); }
+}
+
+// ---------------------------------------------------------------- C#
+
+class CSharp extends Typed {
+  lang = 'csharp';
+  cased = camel;
+  reserved = words('abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while var random');
+  fid(k) { return pascal(k.replace(/[^a-z0-9 ]/g, '')) || 'Run'; }
+  field(k) { return pascal(k); }
+  T(t) {
+    if (t === 'int') return 'int'; if (t === 'float') return 'double'; if (t === 'text') return 'string'; if (t === 'bool') return 'bool'; if (t === 'void') return 'void';
+    if (isList(t)) return `List<${this.T(elemOf(t))}>`;
+    if (t && t.startsWith('rec:')) return this.recType(t.slice(4));
+    return 'object';
+  }
+  zero(t) { return t === 'int' ? '0' : t === 'float' ? '0.0' : t === 'text' ? '""' : t === 'bool' ? 'false' : isList(t) ? `new ${this.T(t)}()` : 'null'; }
+  declare(name, t, val) { return `${this.typeOrNo(t)} ${this.id(name)} = ${val};`; }
+  program() {
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    this.depth = 1;
+    for (const name of this.info.sharedGlobals) { const v = this.info.scopes.get('').get(name); this.line(`static ${this.typeOrNo(v.type)} ${this.id(name)} = ${this.zero(v.type)};`, null); }
+    if (this.info.sharedGlobals.size) this.blank();
+    for (const f of funcs) { this.st(f); this.blank(); }
+    this.line('static void Main()', null); this.line('{', null);
+    this.depth++; this.hoistAll('');
+    for (const s of main) this.st(s);
+    this.depth--; this.line('}', null);
+    const recs = [];
+    for (const [name, fs] of this.info.records) {
+      recs.push(`class ${this.recType(name)}`, '{');
+      for (const [f, t] of fs) recs.push(`    public ${this.typeOrNo(t)} ${this.field(f)};`);
+      recs.push('', '    public override string ToString()', '    {', `        return ${recordText([...fs], f => this.field(f))};`, '    }');
+      recs.push('}', '');
+    }
+    this.depth = 0;
+    const head = ['using System;', 'using System.Collections.Generic;', 'using System.Linq;'];
+    if (this.imports.has('threading')) head.push('using System.Threading;');
+    head.push('');
+    const cls = ['class Program', '{'];
+    if (this.helpers.has('random')) cls.push('    static Random random = new Random();', '');
+    this.out = [...[...head, ...recs, ...cls].map(text => ({ text, src: null })), ...this.out, { text: '}', src: null }];
+  }
+  open(head) { this.line(head); this.line('{', null); }
+  close() { this.line('}', null); }
+  s_if(n) {
+    n.branches.forEach((b, i) => { this.src = n.line; this.line(`${i ? 'else if' : 'if'} (${this.ex(b.cond)})`); this.line('{', null); this.body(b.body); this.line('}', null); });
+    if (n.other) { this.line('else', n.line); this.line('{', null); this.body(n.other); this.line('}', null); }
+  }
+  s_print(n) {
+    const one = x => (isList(x.ty) ? `"[" + string.Join(", ", ${this.ex(x)}) + "]"` : this.ex(x));
+    if (n.values.length <= 1) return this.line(`Console.WriteLine(${n.values.length ? one(n.values[0]) : ''});`);
+    this.line(`Console.WriteLine($"${n.values.map(x => `{${isList(x.ty) ? `string.Join(", ", ${this.ex(x)})` : this.ex(x)}}`).join(' ')}");`);
+  }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x}.Add(${this.ex(n.value)});`);
+    this.line(`${x} ${n.op}= ${this.ex(n.value)};`);
+  }
+  s_remove(n) { this.line(`${this.id(n.list)}.Remove(${this.ex(n.value)});`); }
+  s_sort(n) { const x = this.id(n.list); this.line(`${x}.Sort();`); if (n.desc) this.line(`${x}.Reverse();`); }
+  s_reverse(n) { this.line(`${this.id(n.list)}.Reverse();`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) ? `${x}.Clear();` : n.vtype === 'text' ? `${x} = "";` : `${x} = 0;`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}.${this.field(n.field)} = ${this.ex(n.value)};`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}[${this.idx(n.index)}] = ${this.ex(n.value)};`); }
+  repeatHead(c, count) { return `for (int ${c} = 0; ${c} < ${count}; ${c}++)`; }
+  s_each(n) { this.blockOf(`foreach (${this.T(elemOf(n.ltype))} ${this.id(n.name)} in ${this.ex(n.list)})`, n.body); }
+  s_while(n) { this.blockOf(`while (${this.ex(n.cond)})`, n.body); }
+  s_forever(n) { this.blockOf('while (true)', n.body); }
+  s_func(n) {
+    const f = this.info.funcs.get(n.name);
+    this.scope = n.name;
+    this.line(`static ${this.T(f.ret || 'void')} ${this.fid(n.name)}(${n.params.map((p, i) => `${this.typeOrNo(f.params[i].type)} ${this.id(p)}`).join(', ')})`);
+    this.line('{', null);
+    this.depth++; this.hoistAll(n.name); this.depth--;
+    this.body(n.body); this.line('}', null);
+    this.scope = '';
+  }
+  askLines(n, p) {
+    this.line(`Console.Write(${p});`);
+    const read = n.as === 'int' ? 'int.Parse(Console.ReadLine())' : n.as === 'float' ? 'double.Parse(Console.ReadLine())' : 'Console.ReadLine()';
+    if (this.needsDecl(n)) this.line(this.declare(n.name, this.v(n.name).type, read)); else this.line(`${this.id(n.name)} = ${read};`);
+  }
+  s_wait(n) { this.imports.add('threading'); this.line(`Thread.Sleep((int) (${this.ex(n.seconds, P.mul)} * 1000));`); }
+  s_try(n) { this.line('try'); this.line('{', null); this.body(n.body); this.line('}', null); this.line('catch (Exception error)', n.line); this.line('{', null); this.body(n.handler); this.line('}', null); }
+  s_fail(n) { this.line(`throw new Exception(${this.ex(n.message)});`); }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')), P.atom];
+    return [`$"${e.parts.map(p => (typeof p === 'string' ? JSON.stringify(p).slice(1, -1).replace(/[{}]/g, c => c + c) : `{${this.ex(p)}}`)).join('')}"`, P.atom];
+  }
+  e_null() { return ['null', P.atom]; }
+  e_error() { return ['error.Message', P.call]; }
+  pow(e) { return this.powType(e, `Math.Pow(${this.ex(e.a)}, ${this.ex(e.b)})`); }
+  e_list(e) { return [`new ${this.T(e.ty)} { ${e.items.map(x => this.ex(x)).join(', ')} }`.replace('{  }', '()').replace(/ \{ \}$/, '()'), P.call]; }
+  e_record(e) { return [`new ${this.recType(e.name)} { ${e.pairs.map(p => `${this.field(p.field)} = ${this.ex(p.value)}`).join(', ')} }`, P.call]; }
+  e_call(e) { return [`${this.fid(e.name)}(${e.args.map(a => this.ex(a)).join(', ')})`, P.call]; }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}.${this.field(e.field)}`, P.call]; }
+  e_last(e) { const l = this.ex(e.list, P.call); return [`${l}[${l}.Count - 1]`, P.call]; }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), A = i => this.ex(e.args[i], P.call), t0 = e.args[0]?.ty;
+    switch (e.f) {
+      case 'len': return [t0 === 'text' ? `${A(0)}.Length` : `${A(0)}.Count`, P.call];
+      case 'sum': return [`${A(0)}.Sum()`, P.call];
+      case 'max': return [`${A(0)}.Max()`, P.call];
+      case 'min': return [`${A(0)}.Min()`, P.call];
+      case 'avg': return [`${A(0)}.Average()`, P.call];
+      case 'sqrt': return [`Math.Sqrt(${a[0]})`, P.call];
+      case 'abs': return [`Math.Abs(${a[0]})`, P.call];
+      case 'round': return a.length > 1 ? [`Math.Round(${a[0]}, ${a[1]})`, P.call] : [`(int) Math.Round(${a[0]})`, P.neg];
+      case 'upper': return [`${A(0)}.ToUpper()`, P.call];
+      case 'lower': return [`${A(0)}.ToLower()`, P.call];
+      case 'trim': return [`${A(0)}.Trim()`, P.call];
+      case 'words': return [`${A(0)}.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList()`, P.call];
+      case 'str': return [t0 === 'text' ? a[0] : `${A(0)}.ToString()`, P.call];
+      case 'num': return [t0 === 'text' ? `double.Parse(${a[0]})` : `(double) ${this.ex(e.args[0], P.neg)}`, P.call];
+      case 'int': return [t0 === 'text' ? `int.Parse(${a[0]})` : `(int) ${this.ex(e.args[0], P.neg)}`, P.neg];
+      case 'contains': return [`${A(0)}.Contains(${a[1]})`, P.call];
+      case 'starts': return [`${A(0)}.StartsWith(${a[1]})`, P.call];
+      case 'ends': return [`${A(0)}.EndsWith(${a[1]})`, P.call];
+      case 'empty': return [t0 === 'text' ? `${A(0)}.Length == 0` : `${A(0)}.Count == 0`, P.cmp];
+      case 'even': return [`${this.ex(e.args[0], P.mul)} % 2 == 0`, P.cmp];
+      case 'odd': return [`${this.ex(e.args[0], P.mul)} % 2 != 0`, P.cmp];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)} % ${this.ex(e.args[1], P.mul + 1)} == 0`, P.cmp];
+      case 'between': return this.between(e);
+      case 'randint': this.helpers.set('random', true); return [`random.Next(${a[0]}, ${this.ex(e.args[1], P.add)} + 1)`, P.call];
+      case 'random': this.helpers.set('random', true); return ['random.NextDouble()', P.call];
+      case 'choice': this.helpers.set('random', true); return [`${A(0)}[random.Next(${A(0)}.Count)]`, P.call];
+      case 'max2': return [`Math.Max(${a[0]}, ${a[1]})`, P.call];
+      case 'min2': return [`Math.Min(${a[0]}, ${a[1]})`, P.call];
+      default: NO();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- C++
+
+class Cpp extends Typed {
+  lang = 'cpp';
+  cased = snake;
+  reserved = words('alignas alignof and asm auto bool break case catch char class const constexpr continue decltype default delete do double else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not nullptr operator or private protected public register return short signed sizeof static struct switch template this throw true try typedef typeid typename union unsigned using virtual void volatile while xor string vector main str ask upper lower trim words randint random_number count list');
+  T(t) {
+    if (t === 'int') return 'int'; if (t === 'float') return 'double'; if (t === 'text') return 'string'; if (t === 'bool') return 'bool'; if (t === 'void') return 'void';
+    if (isList(t)) return `vector<${this.typeOrNo(elemOf(t))}>`;
+    if (t && t.startsWith('rec:')) return this.recType(t.slice(4));
+    throw new Unsupported('a value whose kind is not known');
+  }
+  zero(t) { return t === 'int' ? '0' : t === 'float' ? '0.0' : t === 'text' ? '""' : t === 'bool' ? 'false' : `${this.T(t)}{}`; }
+  declare(name, t, val) { return `${this.typeOrNo(t)} ${this.id(name)} = ${val};`; }
+  helper(name, code, ...inc) { this.helpers.set(name, code); for (const i of inc) this.imports.add(i); }
+  strHelper() { this.helper('str', 'template <typename T>\nstring str(const T& value) {\n    ostringstream out;\n    out << value;\n    return out.str();\n}', 'sstream'); }
+  program() {
+    this.imports.add('iostream'); this.imports.add('string');
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    const globals = [];
+    for (const name of this.info.sharedGlobals) { const v = this.info.scopes.get('').get(name); globals.push({ text: `${this.typeOrNo(v.type)} ${this.id(name)} = ${this.zero(v.type)};`, src: null }); }
+    const protos = [];
+    for (const f of funcs) {
+      const info = this.info.funcs.get(f.name);
+      protos.push({ text: `${this.T(info.ret || 'void')} ${this.fid(f.name)}(${f.params.map((p, i) => `${this.typeOrNo(info.params[i].type)} ${this.id(p)}`).join(', ')});`, src: null });
+      this.st(f); this.blank();
+    }
+    const fnLines = this.out; this.out = [];
+    this.line('int main() {', null); this.depth++;
+    if (this.prog.body.some(function walk(n) { return (n.k === 'print' && n.values.some(v => v.ty === 'bool')) || ['body', 'other', 'handler'].some(k => (n[k] || []).some(walk)) || (n.branches || []).some(b => b.body.some(walk)); })) this.line('cout << boolalpha;', null);
+    this.hoistAll('');
+    for (const s of main) this.st(s);
+    this.line('return 0;', null);
+    this.depth--; this.line('}', null);
+    const mainLines = this.out;
+    const recs = [];
+    for (const [name, fs] of this.info.records) {
+      recs.push({ text: `struct ${this.recType(name)} {`, src: null });
+      for (const [f, t] of fs) recs.push({ text: `    ${this.typeOrNo(t)} ${this.field(f)};`, src: null });
+      recs.push({ text: '};', src: null }, { text: '', src: null });
+      // "say pet" prints what is in it, the way Python prints a dictionary
+      if (!fs.size || [...fs.values()].some(t => isList(t) || String(t).startsWith('rec:'))) continue;
+      this.imports.add('ostream');
+      const T = this.recType(name), parts = [...fs].map(([f, t], i) => `${this.q(`${i ? ', ' : '{'}'${f}': ${t === 'text' ? "'" : ''}`)} << p.${this.field(f)}${t === 'text' ? ` << "'"` : ''}`);
+      recs.push({ text: `ostream& operator<<(ostream& out, const ${T}& p) {`, src: null }, { text: `    return out << ${parts.join(' << ')} << "}";`, src: null }, { text: '}', src: null }, { text: '', src: null });
+    }
+    const head = [...this.imports].sort().map(i => ({ text: `#include <${i}>`, src: null }));
+    head.push({ text: 'using namespace std;', src: null }, { text: '', src: null });
+    const helpers = [];
+    for (const code of this.helpers.values()) { for (const t of code.split('\n')) helpers.push({ text: t, src: null }); helpers.push({ text: '', src: null }); }
+    const sep = a => (a.length ? [...a, { text: '', src: null }] : []);
+    this.out = [...head, ...recs, ...helpers, ...sep(globals), ...sep(funcs.length > 1 ? protos : []), ...fnLines, ...mainLines];
+  }
+  s_print(n) {
+    const one = x => {
+      if (isList(x.ty)) { this.helper('print_list', 'template <typename T>\nstring list_text(const vector<T>& items) {\n    ostringstream out;\n    out << "[";\n    for (size_t i = 0; i < items.size(); i++) out << (i ? ", " : "") << items[i];\n    out << "]";\n    return out.str();\n}', 'sstream', 'vector'); return `list_text(${this.ex(x)})`; }
+      return this.ex(x, P.cmp);
+    };
+    this.line(`cout << ${n.values.length ? n.values.map(one).join(' << " " << ') + ' << ' : ''}endl;`);
+  }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x}.push_back(${this.ex(n.value)});`);
+    if (n.text && n.op === '+') return this.line(`${x} += ${this.text(n.value)};`);
+    this.line(`${x} ${n.op}= ${this.ex(n.value)};`);
+  }
+  s_remove(n) { const x = this.id(n.list); this.imports.add('algorithm'); this.line(`if (auto at = find(${x}.begin(), ${x}.end(), ${this.ex(n.value)}); at != ${x}.end()) ${x}.erase(at);`); }
+  s_sort(n) { const x = this.id(n.list); this.imports.add('algorithm'); this.line(n.desc ? `sort(${x}.begin(), ${x}.end(), greater<>());` : `sort(${x}.begin(), ${x}.end());`); if (n.desc) this.imports.add('functional'); }
+  s_reverse(n) { const x = this.id(n.list); this.imports.add('algorithm'); this.line(`reverse(${x}.begin(), ${x}.end());`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) ? `${x}.clear();` : n.vtype === 'text' ? `${x} = "";` : `${x} = 0;`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}.${this.field(n.field)} = ${this.ex(n.value)};`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}[${this.idx(n.index)}] = ${this.ex(n.value)};`); }
+  repeatHead(c, count) { return `for (int ${c} = 0; ${c} < ${count}; ${c}++)`; }
+  s_each(n) { this.blockOf(`for (${this.typeOrNo(elemOf(n.ltype))} ${this.id(n.name)} : ${this.ex(n.list)})`, n.body); }
+  s_func(n) {
+    const f = this.info.funcs.get(n.name);
+    this.scope = n.name;
+    this.line(`${this.T(f.ret || 'void')} ${this.fid(n.name)}(${n.params.map((p, i) => `${this.typeOrNo(f.params[i].type)} ${this.id(p)}`).join(', ')}) {`);
+    this.depth++; this.hoistAll(n.name); this.depth--;
+    this.body(n.body); this.line('}');
+    this.scope = '';
+  }
+  askLines(n, p) {
+    this.helper('ask', 'string ask(const string& question) {\n    cout << question;\n    string line;\n    getline(cin, line);\n    return line;\n}');
+    const read = n.as === 'int' ? `stoi(ask(${p}))` : n.as === 'float' ? `stod(ask(${p}))` : `ask(${p})`;
+    if (this.needsDecl(n)) this.line(this.declare(n.name, this.v(n.name).type, read)); else this.line(`${this.id(n.name)} = ${read};`);
+  }
+  s_wait(n) { this.imports.add('thread'); this.imports.add('chrono'); this.line(`this_thread::sleep_for(chrono::milliseconds((int) (${this.ex(n.seconds, P.mul)} * 1000)));`); }
+  s_try(n) { this.imports.add('stdexcept'); this.line('try {'); this.body(n.body); this.line('} catch (const exception& error) {', n.line); this.body(n.handler); this.line('}', n.line); }
+  s_fail(n) { this.imports.add('stdexcept'); this.line(`throw runtime_error(${this.ex(n.message)});`); }
+  text(e) { if (e.ty === 'text') return this.ex(e, P.add + 1); this.strHelper(); return `str(${this.ex(e)})`; }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')), P.atom];
+    const parts = e.parts.map((p, i) => (typeof p === 'string' ? (i === 0 ? `string(${this.q(p)})` : this.q(p)) : this.text(p)));
+    return [parts.join(' + '), P.add];
+  }
+  e_null() { throw new Unsupported('nothing'); }
+  e_error() { return ['string(error.what())', P.call]; }
+  pow(e) { this.imports.add('cmath'); return this.powType(e, `pow(${this.ex(e.a)}, ${this.ex(e.b)})`); }
+  concat(e) {
+    const a = e.a.ty === 'text' ? (e.a.e === 'str' && e.a.parts.every(p => typeof p === 'string') ? `string(${this.ex(e.a)})` : this.ex(e.a, P.add)) : this.text(e.a);
+    return [`${a} + ${this.text(e.b)}`, P.add];
+  }
+  e_list(e) { this.imports.add('vector'); return [`${this.T(e.ty)}{${e.items.map(x => this.ex(x)).join(', ')}}`, P.call]; }
+  e_record(e) {
+    const fs = [...this.info.records.get(e.name).keys()], given = new Map(e.pairs.map(p => [p.field, p.value]));
+    return [`${this.recType(e.name)}{${fs.map(f => (given.has(f) ? this.ex(given.get(f)) : this.zero(this.info.records.get(e.name).get(f)))).join(', ')}}`, P.call];
+  }
+  e_call(e) { return [`${this.fid(e.name)}(${e.args.map(a => this.ex(a)).join(', ')})`, P.call]; }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}.${this.field(e.field)}`, P.call]; }
+  e_last(e) { return [`${this.ex(e.list, P.call)}.back()`, P.call]; }
+  e_cmp(e) {
+    // two quoted texts compare as C strings unless one is a string object
+    if (e.a.e === 'str' && e.b.e === 'str') return [`string(${this.ex(e.a)}) ${e.op} ${this.ex(e.b)}`, P.cmp];
+    return super.e_cmp(e);
+  }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), A = i => this.ex(e.args[i], P.call), t0 = e.args[0]?.ty;
+    const range = `${A(0)}.begin(), ${A(0)}.end()`;
+    const listHelper = (name, code, ...inc) => { this.helper(name, code, 'vector', ...inc); return [`${name}(${a[0]})`, P.call]; };
+    switch (e.f) {
+      case 'len': return [`(int) ${A(0)}.size()`, P.neg];
+      case 'sum': return listHelper('sum_of', 'template <typename T>\nT sum_of(const vector<T>& items) {\n    return accumulate(items.begin(), items.end(), T{});\n}', 'numeric');
+      case 'max': return listHelper('max_of', 'template <typename T>\nT max_of(const vector<T>& items) {\n    return *max_element(items.begin(), items.end());\n}', 'algorithm');
+      case 'min': return listHelper('min_of', 'template <typename T>\nT min_of(const vector<T>& items) {\n    return *min_element(items.begin(), items.end());\n}', 'algorithm');
+      case 'avg': return listHelper('average_of', 'template <typename T>\ndouble average_of(const vector<T>& items) {\n    return accumulate(items.begin(), items.end(), 0.0) / items.size();\n}', 'numeric');
+      case 'sqrt': this.imports.add('cmath'); return [`sqrt(${a[0]})`, P.call];
+      case 'abs': this.imports.add('cmath'); return [`abs(${a[0]})`, P.call];
+      case 'round': this.imports.add('cmath'); return a.length > 1 ? [`round(${this.ex(e.args[0], P.mul)} * pow(10, ${a[1]})) / pow(10, ${a[1]})`, P.mul] : [`(int) round(${a[0]})`, P.neg];
+      case 'upper': case 'lower': this.imports.add('algorithm'); this.imports.add('cctype');
+        this.helper(e.f, `string ${e.f}(string text) {\n    transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return to${e.f}(c); });\n    return text;\n}`);
+        return [`${e.f}(${a[0]})`, P.call];
+      case 'trim': this.helper('trim', 'string trim(const string& text) {\n    size_t start = text.find_first_not_of(" \\t\\n");\n    if (start == string::npos) return "";\n    size_t end = text.find_last_not_of(" \\t\\n");\n    return text.substr(start, end - start + 1);\n}'); return [`trim(${a[0]})`, P.call];
+      case 'words': this.helper('words', 'vector<string> words(const string& text) {\n    istringstream in(text);\n    vector<string> out;\n    string word;\n    while (in >> word) out.push_back(word);\n    return out;\n}', 'sstream', 'vector'); return [`words(${a[0]})`, P.call];
+      case 'str': return [t0 === 'text' ? a[0] : this.text(e.args[0]), P.call];
+      case 'num': return [t0 === 'text' ? `stod(${a[0]})` : `(double) ${this.ex(e.args[0], P.neg)}`, P.neg];
+      case 'int': return [t0 === 'text' ? `stoi(${a[0]})` : `(int) ${this.ex(e.args[0], P.neg)}`, P.neg];
+      case 'contains': if (t0 === 'text') return [`${A(0)}.find(${a[1]}) != string::npos`, P.cmp]; this.helper('contains', 'template <typename T, typename V>\nbool contains(const vector<T>& items, const V& value) {\n    return find(items.begin(), items.end(), value) != items.end();\n}', 'vector', 'algorithm'); return [`contains(${a[0]}, ${a[1]})`, P.call];
+      case 'starts': return [`${A(0)}.rfind(${a[1]}, 0) == 0`, P.cmp];
+      case 'ends': this.helper('ends_with', 'bool ends_with(const string& text, const string& end) {\n    return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;\n}'); return [`ends_with(${a[0]}, ${a[1]})`, P.call];
+      case 'empty': return [`${A(0)}.empty()`, P.call];
+      case 'even': return [`${this.ex(e.args[0], P.mul)} % 2 == 0`, P.cmp];
+      case 'odd': return [`${this.ex(e.args[0], P.mul)} % 2 != 0`, P.cmp];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)} % ${this.ex(e.args[1], P.mul + 1)} == 0`, P.cmp];
+      case 'between': return this.between(e);
+      case 'randint': case 'random': case 'choice':
+        this.helper('random', 'mt19937 random_engine(random_device{}());\nint randint(int low, int high) {\n    return uniform_int_distribution<int>(low, high)(random_engine);\n}\ndouble random_number() {\n    return uniform_real_distribution<double>(0.0, 1.0)(random_engine);\n}', 'random');
+        return e.f === 'randint' ? [`randint(${a[0]}, ${a[1]})`, P.call] : e.f === 'random' ? ['random_number()', P.call] : [`${A(0)}[randint(0, (int) ${A(0)}.size() - 1)]`, P.call];
+      case 'max2': this.imports.add('algorithm'); return [`max(${a[0]}, ${a[1]})`, P.call];
+      case 'min2': this.imports.add('algorithm'); return [`min(${a[0]}, ${a[1]})`, P.call];
+      default: NO();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Go
+
+class Go extends Typed {
+  lang = 'go';
+  cased = camel;
+  reserved = words('break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var append cap close copy delete len make new panic print println recover string int float64 bool true false nil error max min ask sum fmt strings math time rand sort strconv os bufio slices');
+  get unit() { return '\t'; }
+  T(t) {
+    if (t === 'int') return 'int'; if (t === 'float') return 'float64'; if (t === 'text') return 'string'; if (t === 'bool') return 'bool';
+    if (isList(t)) return `[]${this.typeOrNo(elemOf(t))}`;
+    if (t && t.startsWith('rec:')) return this.recType(t.slice(4));
+    return 'any';
+  }
+  zero(t) { return t === 'int' ? '0' : t === 'float' ? '0.0' : t === 'text' ? '""' : t === 'bool' ? 'false' : `${this.T(t)}{}`; }
+  declare(name, t, val) { return `${this.id(name)} := ${val}`; }
+  hoistAll(scope) {
+    for (const [name, v] of this.info.scopes.get(scope) || []) {
+      if (v.loop || v.param || !v.first || v.depth === 0 || this.isShared(name)) continue;
+      this.line(`var ${this.id(name)} ${this.typeOrNo(v.type)}`, v.first.line);
+    }
+  }
+  conv(e, want) { return want === 'float' && e.ty === 'int' ? (e.e === 'num' ? `${e.v}.0` : `float64(${this.ex(e)})`) : this.ex(e); }
+  f(e, min = 0) { return e.ty === 'int' && e.e !== 'num' ? `float64(${this.ex(e)})` : e.ty === 'int' ? `${e.v}.0` : this.ex(e, min); }
+  program() {
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    if (this.info.funcs.size && [...this.info.funcs.values()].some(f => f.async)) { /* Go waits the same way everywhere */ }
+    const globals = [];
+    for (const name of this.info.sharedGlobals) { const v = this.info.scopes.get('').get(name); globals.push(`var ${this.id(name)} ${this.typeOrNo(v.type)}`); }
+    for (const f of funcs) { this.st(f); this.blank(); }
+    this.line('func main() {', null); this.depth++;
+    this.hoistAll('');
+    for (const s of main) this.st(s);
+    this.unused('');
+    this.depth--; this.line('}', null);
+    const recs = [];
+    for (const [name, fs] of this.info.records) {
+      recs.push(`type ${this.recType(name)} struct {`);
+      for (const [f, t] of fs) recs.push(`\t${this.field(f)} ${this.typeOrNo(t)}`);
+      recs.push('}', '');
+    }
+    const helpers = []; for (const code of this.helpers.values()) helpers.push(...code.split('\n'), '');
+    const imp = [...this.imports].sort();
+    const head = ['package main', ''];
+    if (imp.length === 1) head.push(`import "${imp[0]}"`, ''); else if (imp.length) head.push('import (', ...imp.map(i => `\t"${i}"`), ')', '');
+    if (globals.length) globals.push('');
+    this.out = [...[...head, ...recs, ...globals].map(text => ({ text, src: null })), ...this.out, { text: '', src: null }, ...helpers.map(text => ({ text, src: null }))];
+    while (this.out.length && this.out.at(-1).text === '') this.out.pop();
+  }
+  // Go refuses names that are made but never read: "_ = name" says it is on purpose
+  unused(scope) {
+    for (const [name, v] of this.info.scopes.get(scope) || []) if (!v.loop && !v.param && v.first && !v.reads && !this.isShared(name)) this.line(`_ = ${this.id(name)}`, null);
+  }
+  s_assign(n) {
+    const t = this.v(n.name)?.type;
+    const val = this.conv(n.value, t);
+    if (this.needsDecl(n)) {
+      // a whole number put in a name that later holds decimals must start as a decimal
+      this.line(t === 'float' && n.value.ty === 'int' ? `var ${this.id(n.name)} float64 = ${val}` : n.value.e === 'list' && !n.value.items.length ? `${this.id(n.name)} := ${this.T(t)}{}` : `${this.id(n.name)} := ${val}`);
+    } else this.line(`${this.id(n.name)} = ${val}`);
+  }
+  s_print(n) { this.imports.add('fmt'); this.line(`fmt.Println(${n.values.map(x => this.ex(x)).join(', ')})`); }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x} = append(${x}, ${this.conv(n.value, n.elem)})`);
+    if (n.text && n.op === '+') return this.line(`${x} += ${this.text(n.value)}`);
+    this.line(`${x} ${n.op}= ${this.conv(n.value, n.vtype)}`);
+  }
+  s_remove(n) { this.imports.add('slices'); const x = this.id(n.list); this.line(`if at := slices.Index(${x}, ${this.ex(n.value)}); at >= 0 {`); this.depth++; this.line(`${x} = slices.Delete(${x}, at, at+1)`); this.depth--; this.line('}'); }
+  s_sort(n) { this.imports.add('slices'); const x = this.id(n.list); this.line(`slices.Sort(${x})`); if (n.desc) this.line(`slices.Reverse(${x})`); }
+  s_reverse(n) { this.imports.add('slices'); this.line(`slices.Reverse(${this.id(n.list)})`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) ? `${x} = ${x}[:0]` : n.vtype === 'text' ? `${x} = ""` : `${x} = 0`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}.${this.field(n.field)} = ${this.ex(n.value)}`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}[${this.idx(n.index)}] = ${this.ex(n.value)}`); }
+  s_if(n) {
+    n.branches.forEach((b, i) => { this.src = n.line; if (i === 0) this.line(`if ${this.ex(b.cond)} {`); else this.line(`} else if ${this.ex(b.cond)} {`, n.line); this.body(b.body); });
+    if (n.other) { this.line('} else {', n.line); this.body(n.other); }
+    this.line('}', n.line);
+  }
+  repeatHead(c, count) { return `for ${c} := 0; ${c} < ${count}; ${c}++`; }
+  s_range(n) {
+    const i = this.id(n.name), a = this.ex(n.from), b = this.ex(n.to), s = n.step ? this.ex(n.step, P.mul) : null;
+    this.blockOf(n.down ? `for ${i} := ${a}; ${i} >= ${b}; ${s ? `${i} -= ${s}` : `${i}--`}` : `for ${i} := ${a}; ${i} <= ${b}; ${s ? `${i} += ${s}` : `${i}++`}`, n.body);
+  }
+  s_each(n) { this.blockOf(`for _, ${this.id(n.name)} := range ${this.ex(n.list)}`, n.body); }
+  s_while(n) { this.blockOf(`for ${this.ex(n.cond)}`, n.body); }
+  s_forever(n) { this.blockOf('for', n.body); }
+  s_break() { this.line('break'); }
+  s_continue() { this.line('continue'); }
+  s_return(n) { this.line(n.value ? `return ${this.conv(n.value, this.info.funcs.get(this.scope)?.ret)}` : 'return'); }
+  s_call(n) { this.line(this.ex(n.call)); }
+  s_func(n) {
+    const f = this.info.funcs.get(n.name);
+    this.scope = n.name;
+    const ret = f.ret && f.ret !== 'void' ? ` ${this.typeOrNo(f.ret)}` : '';
+    this.line(`func ${this.fid(n.name)}(${n.params.map((p, i) => `${this.id(p)} ${this.typeOrNo(f.params[i].type)}`).join(', ')})${ret} {`);
+    this.depth++; this.hoistAll(n.name); this.depth--;
+    this.body(n.body);
+    this.depth++; this.unused(n.name); this.depth--;
+    this.line('}');
+    this.scope = '';
+  }
+  askLines(n, p) {
+    this.imports.add('fmt'); this.imports.add('bufio'); this.imports.add('os'); this.imports.add('strings');
+    this.helpers.set('ask', 'var reader = bufio.NewReader(os.Stdin)\n\nfunc ask(question string) string {\n\tfmt.Print(question)\n\tline, _ := reader.ReadString(\'\\n\')\n\treturn strings.TrimSpace(line)\n}');
+    let read = `ask(${p})`;
+    if (n.as !== 'text') { this.imports.add('strconv'); read = n.as === 'int' ? `toInt(${read})` : `toFloat(${read})`; this.numHelpers(); }
+    if (this.needsDecl(n)) this.line(`${this.id(n.name)} := ${read}`); else this.line(`${this.id(n.name)} = ${read}`);
+  }
+  numHelpers() { this.imports.add('strconv'); this.helpers.set('nums', 'func toInt(text string) int {\n\tvalue, _ := strconv.Atoi(text)\n\treturn value\n}\n\nfunc toFloat(text string) float64 {\n\tvalue, _ := strconv.ParseFloat(text, 64)\n\treturn value\n}'); }
+  s_wait(n) { this.imports.add('time'); const s = n.seconds; this.line(s.ty === 'int' ? `time.Sleep(time.Duration(${this.ex(s)}) * time.Second)` : `time.Sleep(time.Duration(${this.ex(s, P.mul)} * 1000) * time.Millisecond)`); }
+  s_try(n) {
+    const jumps = l => l.some(function walk(x) { return ['break', 'continue', 'return'].includes(x.k) || ['body', 'other', 'handler'].some(k => (x[k] || []).some(walk)) || (x.branches || []).some(b => b.body.some(walk)); });
+    if (jumps(n.body) || jumps(n.handler)) throw new Unsupported('a jump out of a try block');
+    this.imports.add('fmt');
+    this.line('func() {'); this.depth++;
+    this.line('defer func() {', n.line); this.depth++;
+    this.line('if problem := recover(); problem != nil {', n.line); this.depth++;
+    this.inHandler = true; this.line('errorMessage := fmt.Sprint(problem)', n.line); this.line('_ = errorMessage', null);
+    for (const s of n.handler) this.st(s);
+    this.inHandler = false;
+    this.depth--; this.line('}', null); this.depth--; this.line('}()', null);
+    for (const s of n.body) this.st(s);
+    this.depth--; this.line('}()', null);
+  }
+  s_fail(n) { this.line(`panic(${this.ex(n.message)})`); }
+  text(e) {
+    if (e.ty === 'text') return this.ex(e, P.add + 1);
+    if (e.ty === 'int') { this.imports.add('strconv'); return `strconv.Itoa(${this.ex(e)})`; }
+    this.imports.add('fmt'); return `fmt.Sprint(${this.ex(e)})`;
+  }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')), P.atom];
+    this.imports.add('fmt');
+    return [`fmt.Sprintf(${this.q(e.parts.map(p => (typeof p === 'string' ? p.replace(/%/g, '%%') : '%v')).join(''))}, ${e.parts.filter(p => typeof p !== 'string').map(p => this.ex(p)).join(', ')})`, P.call];
+  }
+  e_null() { return ['nil', P.atom]; }
+  e_error() { return ['errorMessage', P.atom]; }
+  e_bin(e) {
+    const p = { '+': P.add, '-': P.add, '*': P.mul, '/': P.mul, '%': P.mul, '**': P.pow }[e.op];
+    if (e.op === '+' && (e.a.ty === 'text' || e.b.ty === 'text')) return [`${this.text(e.a)} + ${this.text(e.b)}`, P.add];
+    if (e.op === '**') { this.imports.add('math'); const c = `math.Pow(${this.f(e.a)}, ${this.f(e.b)})`; return e.ty === 'int' ? [`int(${c})`, P.call] : [c, P.call]; }
+    if (e.ty === 'float' || e.op === '/') return [`${this.f(e.a, p)} ${e.op} ${this.f(e.b, p + 1)}`, p];
+    return [`${this.ex(e.a, p)} ${e.op} ${this.ex(e.b, p + 1)}`, p];
+  }
+  e_cmp(e) {
+    const mixed = isNum(e.a.ty) && isNum(e.b.ty) && e.a.ty !== e.b.ty;
+    return [`${mixed ? this.f(e.a) : this.ex(e.a, P.add)} ${e.op} ${mixed ? this.f(e.b) : this.ex(e.b, P.add)}`, P.cmp];
+  }
+  e_list(e) { const el = elemOf(e.ty); return [`${this.T(e.ty)}{${e.items.map(x => this.conv(x, el)).join(', ')}}`, P.call]; }
+  e_record(e) { return [`${this.recType(e.name)}{${e.pairs.map(p => `${this.field(p.field)}: ${this.conv(p.value, this.info.records.get(e.name).get(p.field))}`).join(', ')}}`, P.call]; }
+  e_call(e) { const f = this.info.funcs.get(e.name); return [`${this.fid(e.name)}(${e.args.map((a, i) => this.conv(a, f?.params[i]?.type)).join(', ')})`, P.call]; }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}.${this.field(e.field)}`, P.call]; }
+  e_last(e) { const l = this.ex(e.list, P.call); return [`${l}[len(${l})-1]`, P.call]; }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), A = i => this.ex(e.args[i], P.call), t0 = e.args[0]?.ty;
+    const sum = () => { this.helpers.set('sum', 'func sum[T int | float64](values []T) T {\n\tvar total T\n\tfor _, value := range values {\n\t\ttotal += value\n\t}\n\treturn total\n}'); return `sum(${a[0]})`; };
+    switch (e.f) {
+      case 'len': return [`len(${a[0]})`, P.call];
+      case 'sum': return [sum(), P.call];
+      case 'max': this.imports.add('slices'); return [`slices.Max(${a[0]})`, P.call];
+      case 'min': this.imports.add('slices'); return [`slices.Min(${a[0]})`, P.call];
+      case 'avg': return [`${elemOf(t0) === 'int' ? `float64(${sum()})` : sum()} / float64(len(${a[0]}))`, P.mul];
+      case 'sqrt': this.imports.add('math'); return [`math.Sqrt(${this.f(e.args[0])})`, P.call];
+      case 'abs': this.imports.add('math'); return t0 === 'int' ? [`int(math.Abs(float64(${a[0]})))`, P.call] : [`math.Abs(${a[0]})`, P.call];
+      case 'round': this.imports.add('math'); return a.length > 1 ? [`math.Round(${this.f(e.args[0], P.mul)}*math.Pow(10, ${this.f(e.args[1])})) / math.Pow(10, ${this.f(e.args[1])})`, P.mul] : [`int(math.Round(${this.f(e.args[0])}))`, P.call];
+      case 'upper': this.imports.add('strings'); return [`strings.ToUpper(${a[0]})`, P.call];
+      case 'lower': this.imports.add('strings'); return [`strings.ToLower(${a[0]})`, P.call];
+      case 'trim': this.imports.add('strings'); return [`strings.TrimSpace(${a[0]})`, P.call];
+      case 'words': this.imports.add('strings'); return [`strings.Fields(${a[0]})`, P.call];
+      case 'str': return [this.text(e.args[0]), P.call];
+      case 'num': if (t0 === 'text') { this.numHelpers(); return [`toFloat(${a[0]})`, P.call]; } return [`float64(${a[0]})`, P.call];
+      case 'int': if (t0 === 'text') { this.numHelpers(); return [`toInt(${a[0]})`, P.call]; } return [`int(${a[0]})`, P.call];
+      case 'contains': if (t0 === 'text') { this.imports.add('strings'); return [`strings.Contains(${a[0]}, ${a[1]})`, P.call]; } this.imports.add('slices'); return [`slices.Contains(${a[0]}, ${a[1]})`, P.call];
+      case 'starts': this.imports.add('strings'); return [`strings.HasPrefix(${a[0]}, ${a[1]})`, P.call];
+      case 'ends': this.imports.add('strings'); return [`strings.HasSuffix(${a[0]}, ${a[1]})`, P.call];
+      case 'empty': return [`len(${a[0]}) == 0`, P.cmp];
+      case 'even': return [`${this.ex(e.args[0], P.mul)}%2 == 0`, P.cmp];
+      case 'odd': return [`${this.ex(e.args[0], P.mul)}%2 != 0`, P.cmp];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)}%${this.ex(e.args[1], P.mul + 1)} == 0`, P.cmp];
+      case 'between': return this.between(e);
+      case 'randint': this.imports.add('math/rand'); return [`rand.Intn(${this.ex(e.args[1], P.add)}-${this.ex(e.args[0], P.add + 1)}+1) + ${this.ex(e.args[0], P.add + 1)}`, P.add];
+      case 'random': this.imports.add('math/rand'); return ['rand.Float64()', P.call];
+      case 'choice': this.imports.add('math/rand'); return [`${A(0)}[rand.Intn(len(${a[0]}))]`, P.call];
+      case 'max2': return [`max(${this.conv(e.args[0], e.ty)}, ${this.conv(e.args[1], e.ty)})`, P.call];
+      case 'min2': return [`min(${this.conv(e.args[0], e.ty)}, ${this.conv(e.args[1], e.ty)})`, P.call];
+      default: NO();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Rust
+
+class Rust extends Typed {
+  lang = 'rust';
+  cased = snake;
+  reserved = words('as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while async await dyn abstract become box do final macro override priv typeof unsized virtual yield try main ask');
+  T(t) {
+    if (t === 'int') return 'i64'; if (t === 'float') return 'f64'; if (t === 'text') return 'String'; if (t === 'bool') return 'bool';
+    if (isList(t)) return `Vec<${this.typeOrNo(elemOf(t))}>`;
+    if (t && t.startsWith('rec:')) return this.recType(t.slice(4));
+    throw new Unsupported('a value whose kind is not known');
+  }
+  zero(t) { return t === 'int' ? '0' : t === 'float' ? '0.0' : t === 'text' ? 'String::new()' : t === 'bool' ? 'false' : isList(t) ? 'Vec::new()' : NO(); }
+  copy(t) { return t === 'int' || t === 'float' || t === 'bool'; }
+  // a text, list or record handed on is copied, so the name can still be used afterwards (Rust moves it otherwise)
+  own(e) {
+    if (e.e === 'str' && e.parts.every(p => typeof p === 'string')) return `String::from(${this.q(e.parts.join(''))})`;
+    if (!this.copy(e.ty) && (e.e === 'var' || e.e === 'field' || e.e === 'item' || e.e === 'last')) return `${this.ex(e, P.call)}.clone()`;
+    return this.ex(e);
+  }
+  conv(e, want) { return want === 'float' && e.ty === 'int' ? (e.e === 'num' ? `${e.v}.0` : `${this.ex(e, P.call)} as f64`) : this.own(e); }
+  f(e, min = 0) { return e.ty === 'int' && e.e !== 'num' ? `(${this.ex(e, P.call)} as f64)` : e.ty === 'int' ? `${e.v}.0` : this.ex(e, min); }
+  declare(name, t, val) { return `let mut ${this.id(name)}: ${this.typeOrNo(t)} = ${val};`; }
+  hoistAll(scope) {
+    for (const [name, v] of this.info.scopes.get(scope) || []) {
+      if (v.loop || v.param || !v.first || v.depth === 0) continue;
+      this.line(`let mut ${this.id(name)}: ${this.typeOrNo(v.type)} = ${this.zero(v.type)};`, v.first.line);
+    }
+  }
+  program() {
+    if (this.info.sharedGlobals.size) throw new Unsupported('a function that changes a name from the main program');
+    const funcs = this.prog.body.filter(n => n.k === 'func'), main = this.prog.body.filter(n => n.k !== 'func');
+    for (const f of funcs) { this.st(f); this.blank(); }
+    this.line('fn main() {', null); this.depth++;
+    this.hoistAll('');
+    for (const s of main) this.st(s);
+    this.depth--; this.line('}', null);
+    const recs = [];
+    for (const [name, fs] of this.info.records) {
+      recs.push('#[derive(Debug, Clone)]', `struct ${this.recType(name)} {`);
+      for (const [f, t] of fs) recs.push(`    ${this.field(f)}: ${this.typeOrNo(t)},`);
+      recs.push('}', '');
+    }
+    const helpers = []; for (const code of this.helpers.values()) helpers.push(...code.split('\n'), '');
+    const head = [...this.imports].sort().map(i => `use ${i};`);
+    if (head.length) head.push('');
+    this.out = [...[...head, ...recs].map(text => ({ text, src: null })), ...helpers.map(text => ({ text, src: null })), ...this.out];
+  }
+  s_assign(n) {
+    const t = this.v(n.name)?.type;
+    const val = this.conv(n.value, t);
+    if (this.needsDecl(n)) this.line(n.value.e === 'list' && !n.value.items.length ? `let mut ${this.id(n.name)}: ${this.typeOrNo(t)} = Vec::new();` : `let mut ${this.id(n.name)}${t === 'float' && n.value.ty === 'int' ? ': f64' : ''} = ${val};`);
+    else this.line(`${this.id(n.name)} = ${val};`);
+  }
+  fmt(values) {
+    return values.map(x => (isList(x.ty) || x.ty.startsWith('rec:') ? '{:?}' : '{}')).join(' ');
+  }
+  s_print(n) {
+    if (!n.values.length) return this.line('println!();');
+    this.line(`println!(${this.q(this.fmt(n.values))}, ${n.values.map(x => this.ex(x)).join(', ')});`);
+  }
+  s_update(n) {
+    const x = this.id(n.name);
+    if (n.list && n.op === '+') return this.line(`${x}.push(${this.conv(n.value, n.elem)});`);
+    if (n.text && n.op === '+') return this.line(n.value.e === 'str' && n.value.parts.every(p => typeof p === 'string') ? `${x}.push_str(${this.ex(n.value)});` : `${x}.push_str(&${this.text(n.value)});`);
+    this.line(`${x} ${n.op}= ${this.conv(n.value, n.vtype)};`);
+  }
+  s_remove(n) { const x = this.id(n.list); this.line(`if let Some(at) = ${x}.iter().position(|item| *item == ${this.own(n.value)}) {`); this.depth++; this.line(`${x}.remove(at);`); this.depth--; this.line('}'); }
+  s_sort(n) {
+    const x = this.id(n.list), el = elemOf(n.vtype);
+    this.line(el === 'float' ? `${x}.sort_by(|a, b| a.partial_cmp(b).unwrap());` : `${x}.sort();`);
+    if (n.desc) this.line(`${x}.reverse();`);
+  }
+  s_reverse(n) { this.line(`${this.id(n.list)}.reverse();`); }
+  s_clear(n) { const x = this.id(n.name); this.line(isList(n.vtype) || n.vtype === 'text' ? `${x}.clear();` : `${x} = 0;`); }
+  s_setField(n) { this.line(`${this.id(n.obj)}.${this.field(n.field)} = ${this.own(n.value)};`); }
+  s_setItem(n) { this.line(`${this.id(n.list)}[${this.uidx(n.index)}] = ${this.own(n.value)};`); }
+  uidx(e) { return e.e === 'num' ? String(e.v - 1) : `(${this.ex(e, P.add)} - 1) as usize`; }
+  s_if(n) {
+    n.branches.forEach((b, i) => { this.src = n.line; if (i === 0) this.line(`if ${this.ex(b.cond)} {`); else this.line(`} else if ${this.ex(b.cond)} {`, n.line); this.body(b.body); });
+    if (n.other) { this.line('} else {', n.line); this.body(n.other); }
+    this.line('}', n.line);
+  }
+  s_repeat(n) { this.blockOf(`for _ in 0..${this.ex(n.count, P.add)}`, n.body); }
+  s_range(n) {
+    const i = this.id(n.name), a = this.ex(n.from, P.add), b = this.ex(n.to, P.add);
+    const step = n.step ? `.step_by(${n.step.e === 'num' ? n.step.v : `${this.ex(n.step, P.call)} as usize`})` : '';
+    this.blockOf(n.down ? `for ${i} in (${b}..=${a}).rev()${step}` : step ? `for ${i} in (${a}..=${b})${step}` : `for ${i} in ${a}..=${b}`, n.body);
+  }
+  s_each(n) { this.blockOf(`for ${this.id(n.name)} in ${this.ex(n.list, P.call)}.clone()`, n.body); }
+  s_while(n) { this.blockOf(`while ${this.ex(n.cond)}`, n.body); }
+  s_forever(n) { this.blockOf('loop', n.body); }
+  s_return(n) { this.line(n.value ? `return ${this.conv(n.value, this.info.funcs.get(this.scope)?.ret)};` : 'return;'); }
+  s_func(n) {
+    const f = this.info.funcs.get(n.name);
+    this.scope = n.name;
+    const ret = f.ret && f.ret !== 'void' ? ` -> ${this.typeOrNo(f.ret)}` : '';
+    this.line(`fn ${this.fid(n.name)}(${n.params.map((p, i) => `${this.id(p)}: ${this.typeOrNo(f.params[i].type)}`).join(', ')})${ret} {`);
+    this.depth++;
+    for (const p of n.params) if (this.writes(n.body, p)) this.line(`let mut ${this.id(p)} = ${this.id(p)};`, null);
+    this.hoistAll(n.name); this.depth--;
+    this.body(n.body); this.line('}');
+    this.scope = '';
+  }
+  writes(list, name) { return list.some(function walk(x) { return ((x.k === 'assign' || x.k === 'update') && x.name === name) || ['remove', 'sort', 'reverse', 'clear', 'setItem'].includes(x.k) && (x.list || x.name) === name || ['body', 'other', 'handler'].some(k => (x[k] || []).some(walk)) || (x.branches || []).some(b => b.body.some(walk)); }); }
+  askLines(n, p) {
+    this.imports.add('std::io::{self, Write}');
+    this.helpers.set('ask', 'fn ask(question: &str) -> String {\n    print!("{}", question);\n    io::stdout().flush().unwrap();\n    let mut line = String::new();\n    io::stdin().read_line(&mut line).unwrap();\n    line.trim().to_string()\n}');
+    const q = n.prompt.e === 'str' && n.prompt.parts.every(x => typeof x === 'string') ? p : `&${p}`;
+    const read = n.as === 'int' ? `ask(${q}).parse::<i64>().unwrap()` : n.as === 'float' ? `ask(${q}).parse::<f64>().unwrap()` : `ask(${q})`;
+    if (this.needsDecl(n)) this.line(`let mut ${this.id(n.name)} = ${read};`); else this.line(`${this.id(n.name)} = ${read};`);
+  }
+  s_wait(n) { this.imports.add('std::{thread, time::Duration}'); this.line(`thread::sleep(Duration::from_millis((${this.f(n.seconds, P.mul)} * 1000.0) as u64));`); }
+  s_try() { throw new Unsupported('try'); }
+  s_fail(n) { this.line(`panic!("{}", ${this.ex(n.message)});`); }
+  text(e) { return e.ty === 'text' ? this.ex(e) : `${this.ex(e, P.call)}.to_string()`; }
+  e_str(e) {
+    if (e.parts.every(p => typeof p === 'string')) return [this.q(e.parts.join('')), P.atom];
+    return [`format!(${this.q(e.parts.map(p => (typeof p === 'string' ? p.replace(/[{}]/g, c => c + c) : (isList(p.ty) ? '{:?}' : '{}'))).join(''))}, ${e.parts.filter(p => typeof p !== 'string').map(p => this.ex(p)).join(', ')})`, P.call];
+  }
+  e_null() { throw new Unsupported('nothing'); }
+  e_error() { throw new Unsupported('error'); }
+  e_bin(e) {
+    const p = { '+': P.add, '-': P.add, '*': P.mul, '/': P.mul, '%': P.mul, '**': P.pow }[e.op];
+    if (e.op === '+' && (e.a.ty === 'text' || e.b.ty === 'text')) return [`format!("{}{}", ${this.ex(e.a)}, ${this.ex(e.b)})`, P.call];
+    if (e.op === '**') return e.ty === 'int' ? [`${this.ex(e.a, P.call)}.pow(${this.ex(e.b, P.call)} as u32)`, P.call] : [`${this.f(e.a, P.call)}.powf(${this.f(e.b)})`, P.call];
+    if (e.ty === 'float' || e.op === '/') return [`${this.f(e.a, p)} ${e.op} ${this.f(e.b, p + 1)}`, p];
+    return [`${this.ex(e.a, p)} ${e.op} ${this.ex(e.b, p + 1)}`, p];
+  }
+  e_cmp(e) {
+    const mixed = isNum(e.a.ty) && isNum(e.b.ty) && e.a.ty !== e.b.ty;
+    return [`${mixed ? this.f(e.a) : this.ex(e.a, P.add)} ${e.op} ${mixed ? this.f(e.b) : this.ex(e.b, P.add)}`, P.cmp];
+  }
+  e_list(e) { const el = elemOf(e.ty); return [e.items.length ? `vec![${e.items.map(x => this.conv(x, el)).join(', ')}]` : 'Vec::new()', P.call]; }
+  e_record(e) { return [`${this.recType(e.name)} { ${e.pairs.map(p => `${this.field(p.field)}: ${this.conv(p.value, this.info.records.get(e.name).get(p.field))}`).join(', ')} }`, P.call]; }
+  e_call(e) { const f = this.info.funcs.get(e.name); return [`${this.fid(e.name)}(${e.args.map((a, i) => this.conv(a, f?.params[i]?.type)).join(', ')})`, P.call]; }
+  e_field(e) { return [`${this.ex(e.obj, P.call)}.${this.field(e.field)}`, P.call]; }
+  e_item(e) { return [`${this.ex(e.list, P.call)}[${this.uidx(e.index)}]`, P.call]; }
+  e_last(e) { const l = this.ex(e.list, P.call); return [`${l}[${l}.len() - 1]`, P.call]; }
+  e_fn(e) {
+    const a = e.args.map(x => this.ex(x)), A = i => this.ex(e.args[i], P.call), t0 = e.args[0]?.ty, el = elemOf(t0);
+    const sumT = el === 'int' ? 'i64' : 'f64';
+    switch (e.f) {
+      case 'len': return [t0 === 'text' ? `${A(0)}.chars().count() as i64` : `${A(0)}.len() as i64`, P.neg];
+      case 'sum': return [`${A(0)}.iter().sum::<${sumT}>()`, P.call];
+      case 'max': return [el === 'float' ? `${A(0)}.iter().cloned().fold(f64::MIN, f64::max)` : `*${A(0)}.iter().max().unwrap()`, P.neg];
+      case 'min': return [el === 'float' ? `${A(0)}.iter().cloned().fold(f64::MAX, f64::min)` : `*${A(0)}.iter().min().unwrap()`, P.neg];
+      case 'avg': return [`${A(0)}.iter().sum::<${sumT}>() as f64 / ${A(0)}.len() as f64`, P.mul];
+      case 'sqrt': return [`${this.f(e.args[0], P.call)}.sqrt()`, P.call];
+      case 'abs': return [`${A(0)}.abs()`, P.call];
+      case 'round': return a.length > 1 ? [`(${this.f(e.args[0], P.mul)} * 10f64.powi(${a[1]} as i32)).round() / 10f64.powi(${a[1]} as i32)`, P.mul] : [`${this.f(e.args[0], P.call)}.round() as i64`, P.neg];
+      case 'upper': return [`${A(0)}.to_uppercase()`, P.call];
+      case 'lower': return [`${A(0)}.to_lowercase()`, P.call];
+      case 'trim': return [`${A(0)}.trim().to_string()`, P.call];
+      case 'words': return [`${A(0)}.split_whitespace().map(String::from).collect::<Vec<String>>()`, P.call];
+      case 'str': return [this.text(e.args[0]), P.call];
+      case 'num': return [t0 === 'text' ? `${A(0)}.trim().parse::<f64>().unwrap()` : `${A(0)} as f64`, P.call];
+      case 'int': return [t0 === 'text' ? `${A(0)}.trim().parse::<i64>().unwrap()` : `${A(0)} as i64`, P.call];
+      case 'contains': return t0 === 'text' ? [`${A(0)}.contains(${e.args[1].ty === 'text' && e.args[1].e !== 'str' ? `&${this.ex(e.args[1], P.call)}` : a[1]})`, P.call] : [`${A(0)}.contains(&${this.own(e.args[1])})`, P.call];
+      case 'starts': return [`${A(0)}.starts_with(${e.args[1].e === 'str' ? a[1] : `&${A(1)}`})`, P.call];
+      case 'ends': return [`${A(0)}.ends_with(${e.args[1].e === 'str' ? a[1] : `&${A(1)}`})`, P.call];
+      case 'empty': return [`${A(0)}.is_empty()`, P.call];
+      case 'even': return [`${this.ex(e.args[0], P.mul)} % 2 == 0`, P.cmp];
+      case 'odd': return [`${this.ex(e.args[0], P.mul)} % 2 != 0`, P.cmp];
+      case 'divisible': return [`${this.ex(e.args[0], P.mul)} % ${this.ex(e.args[1], P.mul + 1)} == 0`, P.cmp];
+      case 'between': return this.between(e);
+      case 'max2': return e.ty === 'float' ? [`${this.f(e.args[0], P.call)}.max(${this.f(e.args[1])})`, P.call] : [`${A(0)}.max(${a[1]})`, P.call];
+      case 'min2': return e.ty === 'float' ? [`${this.f(e.args[0], P.call)}.min(${this.f(e.args[1])})`, P.call] : [`${A(0)}.min(${a[1]})`, P.call];
+      default: NO();     // random numbers need a crate in Rust: the AI writes those programs
+    }
+  }
+}
+
+const EMITTERS = { python: Python, javascript: JavaScript, typescript: TypeScript, ruby: Ruby, php: PHP, java: Java, csharp: CSharp, cpp: Cpp, go: Go, rust: Rust };
+
+/** prog: parse() result. Returns { lines: [{ text, src }], code } or throws Unsupported. */
+function emit(prog, lang) {
+  const E = EMITTERS[lang];
+  if (!E) throw new Unsupported(`no writer for ${lang}`);
+  if (prog.body.some(function walk(n) { return ['element', 'when', 'setText', 'hide', 'unhide', 'style'].includes(n.k) || ['body', 'other', 'handler'].some(k => (n[k] || []).some(walk)) || (n.branches || []).some(b => b.body.some(walk)); })) {
+    throw new Unsupported('page parts are written as a web page');
+  }
+  const info = analyse(prog);
+  const lines = new E(prog, info).code();
+  return { lines, code: lines.map(l => l.text).join('\n') + '\n' };
+}
+
+return {Unsupported,EMITTERS,emit};})();
+const lib_web=(()=>{
+// Writes a MULISA SIMPLE ENGLISH page as three files: index.html (the parts of the page), style.css (how it looks) and script.js (what
+// happens when someone clicks or types). Lines keep the English line they came from, the same way emit.js does.
+const { analyse, isList }=lib_types;
+const { EMITTERS, Unsupported }=lib_emit;
+
+const TAGS = { h1: 'h1', h2: 'h2', h3: 'h3', p: 'p', button: 'button', input: 'input', number: 'input', ul: 'ul', img: 'img', a: 'a', hr: 'hr', output: 'div' };
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const kebab = k => k.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'part';
+const plain = e => (e && e.e === 'str' && e.parts.every(p => typeof p === 'string') ? e.parts.join('') : null);
+const walk = (list, f) => { for (const n of list || []) { f(n); walk(n.body, f); walk(n.other, f); walk(n.handler, f); for (const b of n.branches || []) walk(b.body, f); } };
+
+const SIZE = { bold: ['font-weight', '700'], bigger: ['font-size', '1.35em'], big: ['font-size', '1.35em'], large: ['font-size', '1.35em'], larger: ['font-size', '1.35em'],
+  smaller: ['font-size', '0.85em'], small: ['font-size', '0.85em'], round: ['border-radius', '999px'], rounded: ['border-radius', '999px'],
+  centred: ['text-align', 'center'], centered: ['text-align', 'center'], wide: ['width', '100%'] };
+
+class Page extends EMITTERS.javascript {
+  constructor(prog, info, opts) {
+    super(prog, info);
+    this.opts = opts || {};
+    this.elems = new Map();                       // name -> { kind, id }
+    this.used = new Set();                        // names the script reaches for
+    this.css = [];                                // { text, src }
+    this.html = [];
+    this.needOutput = false;
+    walk(prog.body, n => { if (n.k === 'element' && n.name && !this.elems.has(n.name)) this.elems.set(n.name, { kind: n.kind, id: kebab(n.name) }); });
+    this.onPage = new Set(prog.body.filter(n => n.k === 'element' && n.name).map(n => n.name));
+    // a name that only one click handler uses is made inside that handler, not at the top of the script
+    const owners = new Map();
+    const note = (name, owner) => { if (!owners.has(name)) owners.set(name, new Set()); owners.get(name).add(owner); };
+    const scan = (x, owner) => {
+      if (!x || typeof x !== 'object') return;
+      if (Array.isArray(x)) { x.forEach(y => scan(y, owner)); return; }
+      if (x.k === 'when') { scan(x.body, x); return; }
+      if (x.e === 'var') note(x.name, owner);
+      if ((x.k === 'assign' || x.k === 'update' || x.k === 'ask') && x.name) note(x.name, owner);
+      for (const [k, v] of Object.entries(x)) if (k !== 'ty' && v && typeof v === 'object') scan(v, owner);
+    };
+    scan(prog.body, '');
+    this.localNodes = new Set(); this.localNames = new Set();
+    walk(prog.body, w => {
+      if (w.k !== 'when') return;
+      for (const s of w.body) if ((s.k === 'assign' || s.k === 'ask') && s.decl && owners.get(s.name)?.size === 1 && owners.get(s.name).has(w)) { this.localNodes.add(s); this.localNames.add(s.name); }
+    });
+  }
+  hoist(scope) {
+    if (scope) return super.hoist(scope);
+    for (const [name, v] of this.info.scopes.get('') || []) {
+      if (v.loop || v.param || !v.first || v.depth === 0 || this.localNames.has(name)) continue;
+      this.line(this.hoistDecl(name, v.type), v.first.line);
+    }
+  }
+  decl(n) { return this.localNodes.has(n) ? 'let ' : super.decl(n); }
+  el(name) {
+    const e = this.elems.get(name);
+    if (!e) throw new Unsupported(`there is no part of the page called ${name}`);
+    // a part that only appears after a click is looked up when it is needed
+    if (!this.onPage.has(name)) return `document.getElementById("${e.id}")`;
+    this.used.add(name);
+    return this.id(name) + 'El';
+  }
+  isBox(name) { const k = this.elems.get(name)?.kind; return k === 'input' || k === 'number'; }
+
+  // ---- the parts of the page
+  tag(n, inScript) {
+    const tag = TAGS[n.kind] || 'div', id = n.name ? this.elems.get(n.name).id : null;
+    const text = plain(n.text), attrs = [];
+    if (id) attrs.push(`id="${id}"`);
+    if (n.kind === 'output') attrs.push('class="output"');
+    if (n.kind === 'number') attrs.push('type="number"');
+    if (n.kind === 'input') attrs.push('type="text"');
+    if ((n.kind === 'input' || n.kind === 'number') && text != null) attrs.push(`placeholder="${esc(text)}"`);
+    if (n.kind === 'img') attrs.push(`src="${esc(text ?? '')}"`, 'alt=""');
+    if (n.kind === 'a') attrs.push(`href="${esc(plain(n.href) ?? '#')}"`);
+    const open = `<${tag}${attrs.length ? ' ' + attrs.join(' ') : ''}>`;
+    if (['input', 'number', 'img', 'hr'].includes(n.kind)) return { html: open, later: null };
+    // words that are worked out when the page runs are put in by the script
+    const later = n.text && text == null ? n.text : null;
+    return { html: `${open}${text != null && n.kind !== 'ul' ? esc(text) : ''}</${tag}>`, later };
+  }
+  s_element(n) {
+    // a part made while the page runs (inside "when ... is clicked") is built by the script
+    const { html, later } = this.tag(n, true);
+    this.line(`document.querySelector("main").insertAdjacentHTML("beforeend", ${this.q(html)});`);
+    if (later && n.name) this.line(`document.getElementById("${this.elems.get(n.name).id}").textContent = ${this.ex(later)};`);
+  }
+  s_when(n) {
+    const asyncFn = n.body.some(function has(x) { return x.k === 'wait' || ['body', 'other', 'handler'].some(k => (x[k] || []).some(has)) || (x.branches || []).some(b => b.body.some(has)); });
+    const head = asyncFn ? 'async () =>' : '() =>';
+    if (n.event === 'load') {
+      this.line(`window.addEventListener("load", ${head} {`);
+    } else {
+      this.line(`${this.el(n.target)}.addEventListener("${n.event}", ${head} {`);
+    }
+    this.body(n.body);
+    this.line('});', n.line);
+  }
+  s_setText(n) {
+    const kind = this.elems.get(n.elem)?.kind, el = this.el(n.elem);
+    if (kind === 'ul') {
+      if (isList(n.value.ty)) return this.line(`${el}.replaceChildren(...${this.ex(n.value, 9)}.map((item) => Object.assign(document.createElement("li"), { textContent: item })));`);
+      return this.line(`${el}.append(Object.assign(document.createElement("li"), { textContent: ${this.ex(n.value)} }));`);
+    }
+    if (kind === 'img') return this.line(`${el}.src = ${this.ex(n.value)};`);
+    this.line(`${el}.${this.isBox(n.elem) ? 'value' : 'textContent'} = ${this.ex(n.value)};`);
+  }
+  s_hide(n) { this.line(`${this.el(n.elem)}.hidden = true;`); }
+  s_unhide(n) { this.line(`${this.el(n.elem)}.hidden = false;`); }
+  s_style(n) {
+    // a change of look while the page runs goes on the part itself
+    const target = n.target && this.elems.has(n.target) ? this.el(n.target) : 'document.body';
+    const map = { background: 'background', color: 'color', font: 'fontFamily' };
+    if (n.prop === 'theme') return this.line(`document.body.classList.toggle("dark", ${n.value === 'dark'});`);
+    if (map[n.prop]) return this.line(`${target}.style.${map[n.prop]} = ${this.q(n.prop === 'font' ? `"${n.value}", system-ui, sans-serif` : n.value)};`);
+    const s = SIZE[n.prop];
+    if (s) this.line(`${target}.style.${s[0].replace(/-([a-z])/g, (_, c) => c.toUpperCase())} = ${this.q(s[1])};`);
+  }
+  s_print(n) {
+    this.needOutput = true;
+    this.line(`show(${n.values.map(x => this.ex(x)).join(', ')});`);
+  }
+  e_elemValue(e) {
+    const el = this.el(e.elem), box = this.isBox(e.elem);
+    const v = `${el}.${box ? 'value' : 'textContent'}`;
+    return e.num ? [`Number(${v})`, 9] : [v, 9];
+  }
+
+  // ---- how the page looks: the styling the English asked for, at the top level, becomes style.css
+  styleRules(list) {
+    const rules = [];
+    for (const n of list) {
+      if (n.k !== 'style') continue;
+      const sel = n.target ? (this.elems.has(n.target) ? `#${this.elems.get(n.target).id}` : /^button/.test(n.target) ? 'button' : /^heading/.test(n.target) ? 'h1, h2, h3' : 'p') : null;
+      if (!n.target && n.prop === 'theme') { rules.push({ sel: ':root', decl: n.value === 'dark' ? ['--bg: #101114', '--text: #ececf1', '--card: #1b1c21', '--line: #2c2d35'] : ['--bg: #ffffff', '--text: #18181b', '--card: #f4f4f5', '--line: #e4e4e7'], src: n.line }); continue; }
+      if (!n.target && n.prop === 'background') { rules.push({ sel: ':root', decl: [`--bg: ${n.value}`], src: n.line }); continue; }
+      if (!n.target && n.prop === 'color') { rules.push({ sel: ':root', decl: [`--text: ${n.value}`], src: n.line }); continue; }
+      if (!n.target && n.prop === 'font') { rules.push({ sel: ':root', decl: [`--font: "${n.value}", system-ui, sans-serif`], src: n.line }); continue; }
+      if (sel === 'button' && n.prop === 'color') { rules.push({ sel: ':root', decl: [`--accent: ${n.value}`], src: n.line }); continue; }
+      if (n.prop === 'color' || n.prop === 'background') { rules.push({ sel, decl: [`${n.prop}: ${n.value}`], src: n.line }); continue; }
+      const s = SIZE[n.prop];
+      if (s) rules.push({ sel, decl: [`${s[0]}: ${s[1]}`], src: n.line });
+    }
+    return rules;
+  }
+
+  program() {
+    const top = this.prog.body;
+    const theme = this.opts.theme || {};
+    // style.css: a calm starting look, then the English styling on top
+    const css = (text, src = null) => this.css.push({ text, src });
+    css(':root {');
+    css(`  --bg: ${theme.background || '#ffffff'};`);
+    css(`  --text: ${theme.text || '#18181b'};`);
+    css(`  --accent: ${theme.accent || '#2563eb'};`);
+    css(`  --card: ${theme.card || '#f4f4f5'};`);
+    css(`  --line: ${theme.line || '#e4e4e7'};`);
+    css(`  --radius: ${theme.radius || '10px'};`);
+    css(`  --font: ${theme.font ? `"${theme.font}", ` : ''}system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;`);
+    css('}');
+    css('');
+    for (const t of ['* { box-sizing: border-box; }', '',
+      'body {', '  margin: 0;', '  background: var(--bg);', '  color: var(--text);', '  font-family: var(--font);', '  line-height: 1.5;', '}', '',
+      'main {', '  max-width: 720px;', '  margin: 0 auto;', '  padding: 32px 20px;', '  display: flex;', '  flex-direction: column;', '  gap: 14px;', '}', '',
+      'h1, h2, h3 { margin: 0; line-height: 1.2; }', '',
+      'button {', '  align-self: flex-start;', '  padding: 10px 18px;', '  border: 0;', '  border-radius: var(--radius);', '  background: var(--accent);', '  color: #fff;', '  font: inherit;', '  font-weight: 600;', '  cursor: pointer;', '}', '',
+      'button:hover { filter: brightness(1.1); }', '',
+      'input {', '  padding: 10px 12px;', '  border: 1px solid var(--line);', '  border-radius: var(--radius);', '  background: var(--card);', '  color: inherit;', '  font: inherit;', '}', '',
+      'img { max-width: 100%; border-radius: var(--radius); }', '',
+      'a { color: var(--accent); }', '',
+      'ul { margin: 0; padding-left: 20px; }', '',
+      '.output {', '  min-height: 24px;', '  padding: 12px 14px;', '  border-radius: var(--radius);', '  background: var(--card);', '  white-space: pre-wrap;', '}', '',
+      'body.dark { --bg: #101114; --text: #ececf1; --card: #1b1c21; --line: #2c2d35; }']) css(t);
+    const rules = this.styleRules(top);
+    if (rules.length) css('');
+    for (const r of rules) { css(`${r.sel} {`, r.src); for (const d of r.decl) css(`  ${d};`, r.src); css('}', r.src); }
+
+    // script.js: everything that is not a part of the page or its look
+    const script = top.filter(n => n.k !== 'element' && n.k !== 'style');
+    const funcs = script.filter(n => n.k === 'func'), main = script.filter(n => n.k !== 'func');
+    if (this.info.uses.has('sleep')) { this.line('const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));', null); this.blank(); }
+    const showAt = this.out.length;
+    for (const f of funcs) { this.st(f); this.blank(); }
+    if (this.info.mainAsync) { this.line('(async () => {', null); this.depth++; }
+    this.hoist('');
+    const later = [];
+    for (const n of top.filter(x => x.k === 'element')) { const t = this.tag(n, false); if (t.later && n.name) later.push([n, t.later]); }
+    for (const [n, e] of later) { this.src = n.line; this.line(`${this.el(n.name)}.textContent = ${this.ex(e)};`); }
+    for (const s of main) this.st(s);
+    if (this.info.mainAsync) { this.depth--; this.line('})();', null); }
+    const hasOutput = [...this.elems.values()].some(e => e.kind === 'output');
+    const outId = hasOutput ? [...this.elems.values()].find(e => e.kind === 'output').id : 'output';
+    const head = [];
+    for (const name of this.used) head.push({ text: `const ${this.id(name)}El = document.getElementById("${this.elems.get(name).id}");`, src: null });
+    if (this.needOutput) {
+      head.push({ text: '', src: null });
+      head.push({ text: '// "say" writes a new line in the output box', src: null });
+      head.push({ text: 'function show(...values) {', src: null });
+      head.push({ text: '  const line = document.createElement("p");', src: null });
+      head.push({ text: '  line.textContent = values.join(" ");', src: null });
+      head.push({ text: `  document.getElementById("${outId}").append(line);`, src: null });
+      head.push({ text: '}', src: null });
+    }
+    if (head.length) head.push({ text: '', src: null });
+    this.out.splice(showAt, 0, ...head);
+    while (this.out.length && this.out.at(-1).text === '') this.out.pop();
+
+    // index.html: the parts in the order the English names them
+    const title = plain(top.find(n => n.k === 'element' && n.kind === 'h1')?.text) || 'My page';
+    const h = (text, src = null) => this.html.push({ text, src });
+    h('<!DOCTYPE html>'); h('<html lang="en">'); h('<head>');
+    h('  <meta charset="utf-8">'); h('  <meta name="viewport" content="width=device-width, initial-scale=1">');
+    h(`  <title>${esc(title)}</title>`); h('  <link rel="stylesheet" href="style.css">'); h('</head>'); h('<body>'); h('  <main>');
+    for (const n of top.filter(x => x.k === 'element')) {
+      const t = this.tag(n, false);
+      if (n.kind === 'ul' && plain(n.text)) { h(`    ${t.html.replace('</ul>', '')}`, n.line); for (const item of plain(n.text).split(/\s*,\s*/)) h(`      <li>${esc(item)}</li>`, n.line); h('    </ul>', n.line); continue; }
+      h(`    ${t.html}`, n.line);
+    }
+    if (this.needOutput && !hasOutput) h('    <div id="output" class="output"></div>');
+    h('  </main>');
+    if (this.out.some(l => l.text)) h('  <script src="script.js"><\/script>');
+    h('</body>'); h('</html>');
+  }
+}
+
+/** prog: parse() result. Returns [{ name, part, lines, code }]: index.html, style.css and (when there is anything to run) script.js. */
+function emitPage(prog, opts = {}) {
+  const info = analyse(prog);
+  const p = new Page(prog, info, opts);
+  p.program();
+  const file = (name, part, lines) => ({ name, part, lines, code: lines.map(l => l.text).join('\n') + '\n' });
+  const files = [file('index.html', 'front', p.html), file('style.css', 'styling', p.css)];
+  if (p.out.some(l => l.text)) files.push(file('script.js', 'front', p.out));
+  return files;
+}
+
+/** One page to show in a preview frame: the three files joined, so it needs nothing from outside. */
+function bundle(files) {
+  const get = n => files.find(f => f.name === n)?.code || '';
+  let html = get('index.html') || '<!DOCTYPE html><html><head></head><body></body></html>';
+  html = html.replace('<link rel="stylesheet" href="style.css">', () => `<style>\n${get('style.css')}</style>`);
+  html = html.replace('<script src="script.js"><\/script>', () => `<script>\n${get('script.js').replace(/<\/script/gi, '<\\/script')}<\/script>`);
+  return html;
+}
+
+return {emitPage,bundle};})();
+const lib_chart=(()=>{
+// Chart specifications are deliberately limited to labelled numeric observations.
+function chartRequest(value){
+ const s=String(value).trim().replace(/[?!.]+$/,'');
+ const m=/^(?:(?:please )?(?:make|draw|create|plot|show|build)(?: me)? (?:a |the )?)?(?:(bar|line|pie) )?(?:chart|graph)(?: (?:for|of|with|showing))?\s*:?\s*(.*)$/i.exec(s);
+ if(!m)return;
+ const type=(m[1]||'bar').toLowerCase();
+ const parts=m[2].split(/\s*[,;]\s*/);
+ if(parts.length<2||parts.length>12)return;
+ const items=[];
+ for(const part of parts){
+   const pair=/^([a-zA-Z0-9][a-zA-Z0-9 _-]{0,15}?)\s*(?:=|:|\s)\s*(\d{1,10}(?:\.\d{1,4})?)$/.exec(part);
+   if(!pair||items.some(([label])=>label.toLowerCase()===pair[1].toLowerCase()))return;
+   items.push([pair[1],Number(pair[2])]);
+ }
+ if(type==='pie'&&!items.some(([,v])=>v>0))return;
+ return {type,items,english:'draw a '+type+' chart: '+items.map(([k,v])=>k+'='+v).join('; ')};
+}
+function chartProgram(input,lang){
+ const chart=chartRequest(input);
+ if(!chart)return;
+ const {type,items,english}=chart;
+ const labels=JSON.stringify(items.map(i=>i[0])),values=JSON.stringify(items.map(i=>i[1]));
+ const python='import matplotlib.pyplot as plt\n\nlabels = '+labels+'\nvalues = '+values+'\n'+(type==='pie'?'plt.pie(values, labels=labels, autopct="%1.1f%%")':type==='line'?'plt.plot(labels, values, marker="o")':'plt.bar(labels, values)')+'\nplt.tight_layout()\nplt.show()\n';
+ const js='const labels = '+labels+';\nconst values = '+values+';\n'+
+ 'const canvas = document.querySelector("canvas");\nif (!canvas) throw Error("Add a canvas element to the page");\n'+
+ 'const ctx = canvas.getContext("2d");\nif (!ctx) throw Error("Canvas unavailable");\n'+
+ 'const max = Math.max(1, ...values);\nconst total = values.reduce((a,b)=>a+b,0);\n'+
+ 'ctx.font="18px system-ui";\nctx.textAlign="center";\nlet angle=0;\n'+
+ 'values.forEach((v,i)=>{\n  const step=840/values.length, x=60+step*(i+0.5), y=360-300*v/max;\n'+
+ '  ctx.fillStyle="hsl("+(88+i*47)+",75%,64%)";\n'+
+ (type==='pie'?'  const end=angle+Math.PI*2*v/total;\n  ctx.beginPath();ctx.moveTo(280,215);ctx.arc(280,215,180,angle,end);ctx.fill();angle=end;\n  ctx.textAlign="left";ctx.fillText(labels[i]+"  "+v,520,50+i*30);\n':
+ ((type==='line'?'  ctx.strokeStyle="#B3FD1D";ctx.lineWidth=4;ctx.lineTo(x,y);ctx.stroke();ctx.fillRect(x-5,y-5,10,10);\n':'  ctx.fillRect(x-step*.3,y,step*.6,360-y);\n')+
+ '  ctx.fillStyle="white";ctx.fillText(labels[i],x,395,step-5);ctx.fillText(String(v),x,y-14,step-5);\n'))+'});\n';
+ const web=[{name:'index.html',part:'front',code:'<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Data chart</title><link rel="stylesheet" href="style.css"><main><h1>Data chart</h1><canvas width="960" height="440" aria-label="'+type+' chart"></canvas><p>'+items.map(([l,v])=>l+' = '+v).join(' · ')+'</p></main><script src="script.js"><\/script></html>'},
+ {name:'style.css',part:'styling',code:'body{background:#101410;color:white;font:16px system-ui;margin:5%}main{max-width:950px;margin:auto}canvas{width:100%}p{line-height:1.8;color:#c8eb9e}'},
+ {name:'script.js',part:'front',code:js}];
+ const files=lang==='web'?web:lang==='python'?[{name:'main.py',part:'code',code:python}]:['javascript','typescript'].includes(lang)?[{name:lang==='typescript'?'main.ts':'main.js',part:'code',code:js}]:[];
+ return {files,chart:true,english,plan:'Plot the '+items.length+' values as a '+type+' chart. '+(lang==='python'?'Python uses Matplotlib.':lang==='web'?'':'Use a web page with a canvas.'),unknown:[],needsAi:!files.length};
+}
+
+return {chartRequest,chartProgram};})();
+const lib_index=(()=>{
+const {chartProgram}=lib_chart;
+const { parse }=lib_parse;
+const { emit }=lib_emit;
+const { emitPage, bundle }=lib_web;
+
+
+
+const LANGS = [
+  { id: 'python', name: 'Python', ext: 'py', file: 'main.py' },
+  { id: 'javascript', name: 'JavaScript', ext: 'js', file: 'main.js' },
+  { id: 'typescript', name: 'TypeScript', ext: 'ts', file: 'main.ts' },
+  { id: 'java', name: 'Java', ext: 'java', file: 'Main.java' },
+  { id: 'csharp', name: 'C#', ext: 'cs', file: 'Program.cs' },
+  { id: 'cpp', name: 'C++', ext: 'cpp', file: 'main.cpp' },
+  { id: 'go', name: 'Go', ext: 'go', file: 'main.go' },
+  { id: 'rust', name: 'Rust', ext: 'rs', file: 'main.rs' },
+  { id: 'ruby', name: 'Ruby', ext: 'rb', file: 'main.rb' },
+  { id: 'php', name: 'PHP', ext: 'php', file: 'main.php' },
+  { id: 'web', name: 'Web page (HTML, CSS, JS)', ext: 'html', file: 'index.html' },
+];
+
+const hasPage = list => (list || []).some(function walk(n) {
+  return ['element', 'when', 'setText', 'hide', 'unhide', 'style'].includes(n.k) || ['body', 'other', 'handler'].some(k => (n[k] || []).some(walk)) || (n.branches || []).some(b => b.body.some(walk));
+});
+const unknownLines = list => {
+  const out = [];
+  (function walk(l) { for (const n of l || []) { if (n.k === 'unknown') out.push({ line: n.line, text: n.text }); walk(n.body); walk(n.other); walk(n.handler); for (const b of n.branches || []) walk(b.body); } })(list);
+  return out;
+};
+
+function compile(source,lang='python'){
+  if(!LANGS.some(l=>l.id===lang))throw Error('Unknown output target: '+lang);
+  if(!source.trim())throw Error('Write at least one instruction.');
+  const chart=chartProgram(source,lang);
+  if(chart){
+    if(chart.needsAi)throw Error('Charts need web, python, javascript or typescript.');
+    return chart.files;
+  }
+  const prog=parse(source), unknown=unknownLines(prog.body);
+  if(unknown.length)throw Error('Check line '+(unknown[0].line+1)+': '+unknown[0].text);
+  if(prog.errors.length)throw Error('Check your blocks. '+JSON.stringify(prog.errors));
+  if(hasPage(prog.body)&&lang!=='web')throw Error('Choose web for page instructions.');
+  if(lang==='web')return emitPage(prog,{});
+  const meta=LANGS.find(l=>l.id===lang);
+  return [{name:meta.file,code:emit(prog,lang).code}];
+}
+
+return {LANGS,compile};})();
+const samples=[{"title":"The first sale","src":"note: open the stall\nsay \"Market day\"\nsay \"One loaf costs R12.\"","target":"javascript"},{"title":"A name for a value","src":"set price to 12\nsay \"Bread costs R{price}.\"\nset price to 10\nsay \"Closing special: R{price}.\"","target":"javascript"},{"title":"One price, four loaves","src":"set price to 12\nset count to 4\nsay price times count","target":"javascript"},{"title":"The missing money","src":"set opening to 30\nset closing to 90\nset sales to closing minus opening\nsay \"Sales: R{sales}\"","target":"javascript"},{"title":"Ask before you calculate","src":"set price to 12\nask for a whole number \"Loaves?\" and save it as loaves\nset total to price times loaves\nsay \"Please pay R{total}.\"","target":"javascript"},{"title":"Make a decision","src":"set loaves to 0\nif loaves is less than 1:\n  say \"Choose at least one loaf.\"\notherwise:\n  set total to loaves times 12\n  say \"Please pay R{total}.\"","target":"javascript"},{"title":"Where the boundary falls","src":"set subtotal to 100\nif subtotal is at least 100:\n  set fee to 0\notherwise:\n  set fee to 15\nsay \"Delivery: R{fee}\"","target":"javascript"},{"title":"Repeat a task","src":"count ticket from 1 to 3:\n  say \"Ticket {ticket}\"\nsay \"Next order, please.\"","target":"javascript"},{"title":"Keep a running total","src":"set total to 0\nrepeat 3 times:\n  add 12 to total\n  say \"So far: R{total}\"\nsay \"Final: R{total}\"","target":"javascript"},{"title":"Stop at the right time","src":"set bags to 10\nwhile bags is at least 2:\n  set bags to bags minus 2\n  say \"Bags left: {bags}\"","target":"javascript"},{"title":"A basket of prices","src":"make a list called prices with 12, 8, 20\nadd 5 to prices\nsay \"First: R{item 1 of prices}\"\nsay \"Items: {the length of prices}\"\nsay \"Total: R{the sum of prices}\"","target":"javascript"},{"title":"Count matching orders","src":"make a list called orders with 3, 5, 8, 2, 5\nset large to 0\nfor each order in orders:\n  if order is at least 5:\n    add 1 to large\nsay \"Large orders: {large}\"","target":"javascript"},{"title":"One item, several facts","src":"make a record called stock with name \"Bread\", price 12, left 9\nsay stock's name\nset stock's left to 7\nsay \"Remaining: {stock's left}\"","target":"javascript"},{"title":"Give a rule a name","src":"define cost with units and price:\n  give back units times price\nset bread to cost of 3 and 12\nset juice to cost of 2 and 8\nsay bread plus juice","target":"javascript"},{"title":"Handle a failed calculation","src":"define share with amount and people:\n  if people is 0, fail with \"Enter a group size.\"\n  give back amount divided by people\ntry:\n  say share of 60 and 0\nif it fails:\n  say \"Problem: {the error message}\"","target":"javascript"},{"title":"A percentage you can check","src":"set original to 200\nset rate to 15\nset part to original times rate\nset saving to part divided by 100\nset payable to original minus saving\nsay payable","target":"javascript"},{"title":"Build a receipt","src":"define cost with units and price:\n  give back units times price\nset bread to cost of 3 and 12\nset juice to cost of 2 and 8\nset basket to bread plus juice\nif basket is less than 100:\n  set fee to 15\notherwise:\n  set fee to 0\nset due to basket plus fee\nsay \"Basket: R{basket}\"\nsay \"Delivery: R{fee}\"\nsay \"Amount due: R{due}\"","target":"javascript"},{"title":"Find a fault by hand","src":"make a list called orders with 10, 20, 30\nset total to 0\nfor each order in orders:\n  set total to order\nsay total","target":"javascript"},{"title":"Choose a chart","src":"draw a bar chart: Jan=12; Feb=18; Mar=15","target":"web"},{"title":"Give the customer a button","src":"show a heading that says \"Bread counter\"\nshow a number box called qty that says \"Loaves\"\nshow a button called check that says \"Check price\"\nshow a text called result\nwhen check is clicked:\n  set total to the number in qty times 12\n  set the text of result to \"Price: R{total}\"","target":"web"},{"title":"Build a collection desk","src":"show a heading that says \"Lunch packs\"\nshow a number box called packs that says \"How many?\"\nshow a button called quote that says \"Get total\"\nshow a text called message\nmake the page dark\nmake buttons green\nwhen quote is clicked:\n  set qty to the number in packs\n  if qty is less than 1:\n    set the text of message to \"Choose a quantity.\"\n  otherwise:\n    set total to qty times 25\n    set the text of message to \"Pay R{total}\"","target":"web"}];
+const el=id=>document.getElementById(id),choice=el('lesson'),target=el('target'),src=el('src'),output=el('out'),files=el('files'),note=el('note');
+samples.forEach((s,i)=>choice.add(new Option((i+1)+'. '+s.title,i)));
+for(const l of lib_index.LANGS)target.add(new Option(l.name,l.id));
+function clearFiles(){for(const a of files.children)URL.revokeObjectURL(a.href);files.replaceChildren();output.value='';note.textContent='Build again after making changes.'}
+function link(name,code){const a=document.createElement('a');a.download=name;a.textContent='Save '+name;a.href=URL.createObjectURL(new Blob([code],{type:'text/plain'}));files.append(a)}
+function build(){
+ clearFiles();link('program.mse',src.value);
+ try{const list=lib_index.compile(src.value,target.value);
+ output.value=list.map(f=>f.name+'\n\n'+f.code).join('\n\n');
+ list.forEach(f=>link(f.name,f.code));note.textContent='Built '+list.length+' file'+(list.length===1?'':'s')+'.';
+ }catch(error){note.textContent=error.message}
+}
+function start(){const s=samples[choice.selectedIndex];src.value=s.src;target.value=s.target;build()}
+choice.onchange=()=>{if(src.value!==samples[Number(choice.dataset.last||0)].src&&!confirm('Replace your changes with the next lesson?')){choice.value=choice.dataset.last||0;return}choice.dataset.last=choice.value;start()};
+target.onchange=build;el('build').onclick=build;src.oninput=clearFiles;start();
+</script></html>

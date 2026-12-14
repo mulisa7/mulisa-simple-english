@@ -1,0 +1,7 @@
+show a heading that says "Bread counter"
+show a number box called qty that says "Loaves"
+show a button called check that says "Check price"
+show a text called result
+when check is clicked:
+  set total to the number in qty times 12
+  set the text of result to "Price: R{total}"

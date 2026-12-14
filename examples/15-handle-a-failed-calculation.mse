@@ -1,0 +1,7 @@
+define share with amount and people:
+  if people is 0, fail with "Enter a group size."
+  give back amount divided by people
+try:
+  say share of 60 and 0
+if it fails:
+  say "Problem: {the error message}"

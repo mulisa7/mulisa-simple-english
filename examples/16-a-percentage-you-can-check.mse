@@ -1,0 +1,6 @@
+set original to 200
+set rate to 15
+set part to original times rate
+set saving to part divided by 100
+set payable to original minus saving
+say payable

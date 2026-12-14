@@ -1,0 +1,5 @@
+make a list called prices with 12, 8, 20
+add 5 to prices
+say "First: R{item 1 of prices}"
+say "Items: {the length of prices}"
+say "Total: R{the sum of prices}"

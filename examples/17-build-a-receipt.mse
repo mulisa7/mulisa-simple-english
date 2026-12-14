@@ -1,0 +1,13 @@
+define cost with units and price:
+  give back units times price
+set bread to cost of 3 and 12
+set juice to cost of 2 and 8
+set basket to bread plus juice
+if basket is less than 100:
+  set fee to 15
+otherwise:
+  set fee to 0
+set due to basket plus fee
+say "Basket: R{basket}"
+say "Delivery: R{fee}"
+say "Amount due: R{due}"

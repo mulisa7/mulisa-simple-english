@@ -1,0 +1,6 @@
+make a list called orders with 3, 5, 8, 2, 5
+set large to 0
+for each order in orders:
+  if order is at least 5:
+    add 1 to large
+say "Large orders: {large}"

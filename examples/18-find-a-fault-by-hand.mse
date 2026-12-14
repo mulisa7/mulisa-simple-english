@@ -1,0 +1,5 @@
+make a list called orders with 10, 20, 30
+set total to 0
+for each order in orders:
+  set total to order
+say total

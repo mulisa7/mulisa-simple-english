@@ -1,0 +1,4 @@
+set price to 12
+ask for a whole number "Loaves?" and save it as loaves
+set total to price times loaves
+say "Please pay R{total}."

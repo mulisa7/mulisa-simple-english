@@ -1,0 +1,107 @@
+[
+  {
+    "file": "./examples/01-the-first-sale.mse",
+    "output": "Market day\nOne loaf costs R12.",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/02-a-name-for-a-value.mse",
+    "output": "Bread costs R12.\nClosing special: R10.",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/03-one-price-four-loaves.mse",
+    "output": "48",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/04-the-missing-money.mse",
+    "output": "Sales: R60",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/05-ask-before-you-calculate.mse",
+    "output": "Please pay R36.",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/06-make-a-decision.mse",
+    "output": "Choose at least one loaf.",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/07-where-the-boundary-falls.mse",
+    "output": "Delivery: R0",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/08-repeat-a-task.mse",
+    "output": "Ticket 1\nTicket 2\nTicket 3\nNext order, please.",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/09-keep-a-running-total.mse",
+    "output": "So far: R12\nSo far: R24\nSo far: R36\nFinal: R36",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/10-stop-at-the-right-time.mse",
+    "output": "Bags left: 8\nBags left: 6\nBags left: 4\nBags left: 2\nBags left: 0",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/11-a-basket-of-prices.mse",
+    "output": "First: R12\nItems: 4\nTotal: R45",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/12-count-matching-orders.mse",
+    "output": "Large orders: 3",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/13-one-item-several-facts.mse",
+    "output": "Bread\nRemaining: 7",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/14-give-a-rule-a-name.mse",
+    "output": "52",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/15-handle-a-failed-calculation.mse",
+    "output": "Problem: Enter a group size.",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/16-a-percentage-you-can-check.mse",
+    "output": "170",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/17-build-a-receipt.mse",
+    "output": "Basket: R52\nDelivery: R15\nAmount due: R67",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/18-find-a-fault-by-hand.mse",
+    "output": "30",
+    "target": "javascript"
+  },
+  {
+    "file": "./examples/19-choose-a-chart.mse",
+    "output": "",
+    "target": "web"
+  },
+  {
+    "file": "./examples/20-give-the-customer-a-button.mse",
+    "output": "",
+    "target": "web"
+  },
+  {
+    "file": "./examples/21-build-a-collection-desk.mse",
+    "output": "",
+    "target": "web"
+  }
+]

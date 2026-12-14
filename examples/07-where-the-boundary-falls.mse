@@ -1,0 +1,6 @@
+set subtotal to 100
+if subtotal is at least 100:
+  set fee to 0
+otherwise:
+  set fee to 15
+say "Delivery: R{fee}"

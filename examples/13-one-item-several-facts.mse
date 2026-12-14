@@ -1,0 +1,4 @@
+make a record called stock with name "Bread", price 12, left 9
+say stock's name
+set stock's left to 7
+say "Remaining: {stock's left}"

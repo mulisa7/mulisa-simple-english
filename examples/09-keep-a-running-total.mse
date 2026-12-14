@@ -1,0 +1,5 @@
+set total to 0
+repeat 3 times:
+  add 12 to total
+  say "So far: R{total}"
+say "Final: R{total}"

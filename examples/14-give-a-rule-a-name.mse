@@ -1,0 +1,5 @@
+define cost with units and price:
+  give back units times price
+set bread to cost of 3 and 12
+set juice to cost of 2 and 8
+say bread plus juice

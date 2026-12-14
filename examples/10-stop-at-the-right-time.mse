@@ -1,0 +1,4 @@
+set bags to 10
+while bags is at least 2:
+  set bags to bags minus 2
+  say "Bags left: {bags}"

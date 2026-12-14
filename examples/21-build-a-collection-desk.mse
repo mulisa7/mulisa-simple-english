@@ -1,0 +1,13 @@
+show a heading that says "Lunch packs"
+show a number box called packs that says "How many?"
+show a button called quote that says "Get total"
+show a text called message
+make the page dark
+make buttons green
+when quote is clicked:
+  set qty to the number in packs
+  if qty is less than 1:
+    set the text of message to "Choose a quantity."
+  otherwise:
+    set total to qty times 25
+    set the text of message to "Pay R{total}"

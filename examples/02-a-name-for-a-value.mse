@@ -1,0 +1,4 @@
+set price to 12
+say "Bread costs R{price}."
+set price to 10
+say "Closing special: R{price}."

@@ -1,0 +1,4 @@
+set opening to 30
+set closing to 90
+set sales to closing minus opening
+say "Sales: R{sales}"

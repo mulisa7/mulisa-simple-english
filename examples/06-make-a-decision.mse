@@ -1,0 +1,6 @@
+set loaves to 0
+if loaves is less than 1:
+  say "Choose at least one loaf."
+otherwise:
+  set total to loaves times 12
+  say "Please pay R{total}."
